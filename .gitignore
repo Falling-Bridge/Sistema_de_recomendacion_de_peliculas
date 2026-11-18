@@ -1,0 +1,31 @@
+# Artefactos y datasets pesados
+artifacts/
+ml-32m/
+*.bin
+*.csv
+*.pkl
+*.json
+
+# Compilados C/C++ y librerías nativas
+*.dll
+*.so
+*.dylib
+*.exe
+*.pdb
+*.o
+*.obj
+*.lib
+*.a
+
+# Rust / Cargo (ignora toda la carpeta target y evita tener que listar cada .rlib/.rmeta/fingerprint)
+target/
+etl_rust/target/
+*.rlib
+*.rmeta
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Archivos residuales de Windows (como el 'nul' que aparece arriba en tu Git)
+nul
