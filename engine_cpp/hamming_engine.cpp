@@ -3,11 +3,13 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
-#include <unordered_set>
+#include <queue>
 #include <random>
 
-constexpr size_t NUM_BITS = 262144;
-constexpr size_t NUM_WORDS = NUM_BITS / 64; // 4,096 palabras de 64 bits
+constexpr size_t NUM_BITS = 65536;
+constexpr size_t NUM_WORDS = NUM_BITS / 64; // 1,024 palabras de 64 bits
+constexpr size_t TOP_K = 30;                // se conservan 30 candidatos
+constexpr size_t SLICE_START = 10;          // se descarta el top 10 (anti-burbuja)
 
 struct Candidate {
     uint32_t movie_idx;
@@ -24,6 +26,36 @@ struct alignas(64) PackedBitVector {
     uint64_t words[NUM_WORDS] = {0};
 };
 
+// Orden "mejor primero": menor distancia y, en empate, menor índice.
+// std::priority_queue coloca en el tope el elemento mayor según este orden,
+// es decir, el peor candidato; ése es el que se descarta al superar TOP_K.
+struct MejorPrimero {
+    bool operator()(const Candidate& a, const Candidate& b) const {
+        if (a.hamming_dist != b.hamming_dist) return a.hamming_dist < b.hamming_dist;
+        return a.movie_idx < b.movie_idx;
+    }
+};
+
+using TopHeap = std::priority_queue<Candidate, std::vector<Candidate>, MejorPrimero>;
+
+inline bool es_mejor(const Candidate& a, const Candidate& b) {
+    if (a.hamming_dist != b.hamming_dist) return a.hamming_dist < b.hamming_dist;
+    return a.movie_idx < b.movie_idx;
+}
+
+// Inserta un candidato manteniendo como máximo los TOP_K mejores.
+inline void ofrecer_candidato(TopHeap& heap, const Candidate& candidato) {
+    if (heap.size() < TOP_K) {
+        heap.push(candidato);
+        return;
+    }
+    // El tope es el peor de los conservados; se reemplaza si llega algo mejor.
+    if (es_mejor(candidato, heap.top())) {
+        heap.pop();
+        heap.push(candidato);
+    }
+}
+
 // 1. Ponderación no lineal según rating explícito w(r)
 inline float weight_rating(float r) {
     if (r > 3.0f) return std::pow(r - 3.0f, 1.8f);
@@ -31,20 +63,23 @@ inline float weight_rating(float r) {
     return 0.0f;
 }
 
-// 2. Acumulación continua de preferencias y registro de películas vistas
+// 2. Acumulación continua de preferencias y máscara directa de películas vistas.
+//    La máscara sustituye a un unordered_set: evita una búsqueda hash por
+//    película en el bucle de consulta.
 std::vector<float> accumulate_user_preferences(
     const uint64_t* movie_vectors,
     const uint32_t* watched_indices,
     const float* watched_ratings,
     size_t num_watched,
-    std::unordered_set<uint32_t>& out_watched_set
+    size_t num_movies,
+    std::vector<uint8_t>& out_watched
 ) {
     std::vector<float> user_acc(NUM_BITS, 0.0f);
-    out_watched_set.reserve(num_watched);
+    out_watched.assign(num_movies, 0);
 
     for (size_t i = 0; i < num_watched; ++i) {
         uint32_t m_idx = watched_indices[i];
-        out_watched_set.insert(m_idx);
+        out_watched[m_idx] = 1;
 
         float w = weight_rating(watched_ratings[i]);
         if (w == 0.0f) continue;
@@ -77,68 +112,69 @@ PackedBitVector binarize_profile(const std::vector<float>& user_acc) {
     return user_bin;
 }
 
-// 4. Búsqueda paralela por Distancia de Hamming (excluyendo vistas y sin tags)
+// 4. Búsqueda paralela por distancia de Hamming (excluyendo vistas y sin tags).
+//    movie_popcounts viene precalculado del ETL: permite saltar las películas
+//    sin tags antes del bucle y calcula una sola popcount por palabra.
 std::vector<Candidate> find_hamming_candidates(
     const uint64_t* movie_vectors,
+    const uint16_t* movie_popcounts,
     size_t num_movies,
     const PackedBitVector& user_bin,
-    const std::unordered_set<uint32_t>& watched_set
+    const std::vector<uint8_t>& watched
 ) {
-    std::vector<Candidate> candidates;
-    candidates.reserve(num_movies);
+    TopHeap global;
+    std::vector<TopHeap> locales;
 
     #pragma omp parallel
     {
-        std::vector<Candidate> local_cands;
-        local_cands.reserve(num_movies / 4);
+        TopHeap local;
 
         #pragma omp for nowait
         for (size_t m = 0; m < num_movies; ++m) {
-            if (watched_set.count(static_cast<uint32_t>(m))) continue;
+            if (watched[m] || movie_popcounts[m] == 0) continue;
 
             const uint64_t* m_vec = movie_vectors + (m * NUM_WORDS);
             uint32_t dist = 0;
-            uint32_t m_pop = 0;
-
             for (size_t w = 0; w < NUM_WORDS; ++w) {
                 dist += __builtin_popcountll(user_bin.words[w] ^ m_vec[w]);
-                m_pop += __builtin_popcountll(m_vec[w]);
             }
-
-            if (m_pop == 0) continue;
-
-            local_cands.push_back({static_cast<uint32_t>(m), dist});
+            ofrecer_candidato(local, {static_cast<uint32_t>(m), dist});
         }
 
         #pragma omp critical
-        candidates.insert(candidates.end(), local_cands.begin(), local_cands.end());
+        locales.push_back(std::move(local));
     }
 
-    return candidates;
+    for (auto& local : locales) {
+        while (!local.empty()) {
+            ofrecer_candidato(global, local.top());
+            local.pop();
+        }
+    }
+
+    // El heap devuelve el peor primero; se invierte para dejar el mejor al frente.
+    std::vector<Candidate> candidatos;
+    candidatos.reserve(global.size());
+    while (!global.empty()) {
+        candidatos.push_back(global.top());
+        global.pop();
+    }
+    std::reverse(candidatos.begin(), candidatos.end());
+    return candidatos;
 }
 
-// 5. Ordenación parcial del Top 30 y recorte del segmento [11..30]
+// 5. Top 30 y recorte del segmento [11..30]
 std::vector<Candidate> select_candidate_slice(
-    std::vector<Candidate>& candidates,
-    size_t slice_start = 10,
-    size_t max_rank = 30
+    const std::vector<Candidate>& candidatos,
+    size_t slice_start = SLICE_START,
+    size_t max_rank = TOP_K
 ) {
-    size_t top_n = std::min<size_t>(max_rank, candidates.size());
+    size_t top_n = std::min<size_t>(max_rank, candidatos.size());
     if (top_n <= slice_start) return {};
 
-    std::partial_sort(
-        candidates.begin(),
-        candidates.begin() + top_n,
-        candidates.end(),
-        [](const Candidate& a, const Candidate& b) {
-            if (a.hamming_dist != b.hamming_dist) return a.hamming_dist < b.hamming_dist;
-            return a.movie_idx < b.movie_idx;
-        }
-    );
-
     return std::vector<Candidate>(
-        candidates.begin() + slice_start,
-        candidates.begin() + top_n
+        candidatos.begin() + slice_start,
+        candidatos.begin() + top_n
     );
 }
 
@@ -212,6 +248,7 @@ extern "C" {
 
 void recommend_for_user(
     const uint64_t* movie_vectors,
+    const uint16_t* movie_popcounts,
     size_t num_movies,
     const uint32_t* watched_indices,
     const float* watched_ratings,
@@ -222,12 +259,17 @@ void recommend_for_user(
     uint32_t* out_top20_dists,
     float* out_top20_probs
 ) {
-    std::unordered_set<uint32_t> watched_set;
+    std::vector<uint8_t> watched;
 
-    auto user_acc   = accumulate_user_preferences(movie_vectors, watched_indices, watched_ratings, num_watched, watched_set);
+    auto user_acc   = accumulate_user_preferences(
+        movie_vectors, watched_indices, watched_ratings,
+        num_watched, num_movies, watched
+    );
     auto user_bin   = binarize_profile(user_acc);
-    auto candidates = find_hamming_candidates(movie_vectors, num_movies, user_bin, watched_set);
-    auto slice      = select_candidate_slice(candidates, 10, 30);
+    auto candidatos = find_hamming_candidates(
+        movie_vectors, movie_popcounts, num_movies, user_bin, watched
+    );
+    auto slice      = select_candidate_slice(candidatos);
 
     if (slice.empty()) return;
 

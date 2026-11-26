@@ -1,0 +1,139 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1.65cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{amsmath}
+\hypersetup{colorlinks=true,linkcolor=black,urlcolor=blue,citecolor=black}
+\graphicspath{{resultados_avance/}}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{2pt}
+\captionsetup{font=small,skip=4pt}
+
+\title{Sistema de recomendación escalable basado en feature hashing: avance}
+\author{Máximo Beltrán, Lucas Morales}
+\date{Tópicos en Grandes Volúmenes de Datos \\ Avance, 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.2em}
+
+\begin{abstract}
+Se completan las tres actividades del avance propuestas inicialmente. Se realizó el análisis descriptivo de MovieLens 32M (32\,000\,204 calificaciones y 2\,000\,066 aplicaciones de etiquetas) y la limpieza del vocabulario de tags, que reduce 140\,980 formas crudas a 131\,620 formas normalizadas. Se implementó el pipeline de feature hashing con MurmurHash3 sobre $d=2^{16}$ bits y cuantización binaria empaquetada en 8\,192 bytes por película. La dimensión se redujo desde $2^{18}$ para bajar la huella de memoria a 684 MiB, manteniendo una pérdida media de etiquetas por colisión del 0.019\% en los vectores de película; la ocupación observada del 86.52\% coincide con la predicción teórica del 86.58\%. El benchmark revela una compensación explícita: los códigos binarios ocupan 684 MiB frente a 19.79 MiB del enfoque con vocabulario disperso, pero su costo es independiente del tamaño del vocabulario y permite búsqueda por XOR y \texttt{popcount}.
+\end{abstract}
+
+\section{Datos y limpieza de etiquetas}
+El dataset es MovieLens 32M (Harper \& Konstan, 2015), disponible en \url{https://files.grouplens.org/datasets/movielens/ml-32m.zip}. El análisis se hace con \path{analisis_datos.py}; las calificaciones se leen en bloques de dos millones de filas para no cargar el archivo completo en memoria.
+
+\input{resultados_avance/tabla_descriptiva}
+
+La matriz usuario--película tiene una dispersión del 0.1886\%: 32 millones de calificaciones repartidas entre 200\,948 usuarios y 84\,432 películas calificadas. Sólo el 58.60\% de las 87\,585 películas del catálogo recibió alguna etiqueta, con 15\,847 usuarios etiquetadores. Las etiquetas, aunque son menos que las calificaciones, son más ricas por ítem: 38.97 aplicaciones por película etiquetada en promedio. La Figura~\ref{fig:ratings} muestra la distribución de calificaciones y la Figura~\ref{fig:tags_pelicula} la concentración de etiquetas por película.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{distribucion_ratings}
+\caption{Distribución de calificaciones de MovieLens 32M (escala logarítmica).}
+\label{fig:ratings}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{tags_por_pelicula}
+\caption{Distribución de etiquetas por película etiquetada.}
+\label{fig:tags_pelicula}
+\end{figure}
+
+La limpieza aplica una regla determinista y de una sola pasada: recortar espacios en los bordes, colapsar espacios internos repetidos y convertir a minúsculas. Se descartan las etiquetas que quedan vacías. La misma regla está implementada en \path{avance_utils.py} (Python) y en \path{etl_rust/src/main.rs} (Rust), de modo que el análisis y los artefactos usan exactamente el mismo criterio.
+
+\input{resultados_avance/tabla_limpieza}
+
+La normalización elimina 9\,360 variantes de caso y espaciado y descarta 6 etiquetas vacías. Los 23 duplicados usuario--película--etiqueta no requieren eliminación explícita: como el vector de la película se construye con OR bit a bit, repetir una etiqueta es idempotente. Las Figuras~\ref{fig:longitud} y~\ref{fig:top} caracterizan el vocabulario resultante: la longitud mediana es de 10 caracteres (p95 de 21) y las etiquetas más frecuentes son descriptores de contenido y de calidad.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}
+\includegraphics[width=\linewidth]{longitud_tags}
+\caption{Longitud de etiquetas.}
+\label{fig:longitud}
+\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}
+\includegraphics[width=\linewidth]{top_tags}
+\caption{Etiquetas más frecuentes.}
+\label{fig:top}
+\end{subfigure}
+\caption{Características del vocabulario de etiquetas normalizado.}
+\end{figure}
+
+\section{Pipeline de hashing y cuantización binaria}
+El ETL en Rust (\path{etl_rust/src/main.rs}) recorre \path{movies.csv} y asigna a cada película un índice consecutivo; luego, para cada fila de \path{tags.csv}, normaliza la etiqueta, calcula \texttt{murmur3\_32(tag, semilla=0)} y enciende el bit $\text{hash} \bmod 2^{16}$ del vector de esa película:
+\begin{equation}
+b_{m,k} = \bigvee_{\tau \in T_m} \mathbf{1}\!\left[\operatorname{MurmurHash3}(\tau) \bmod d = k\right], \qquad d = 2^{16}.
+\end{equation}
+Cada vector ocupa $d/8 = 8\,192$ bytes y se escribe en \path{artifacts/movie_vectors.bin}; \path{artifacts/metadata.bin} conserva los identificadores, títulos y los historiales de calificaciones serializados con \texttt{bincode}. El mapeo es de una sola pasada y no mantiene diccionario de vocabulario, por lo que tags nuevos o con errores tipográficos se vectorizan sin reentrenamiento.
+
+Para medir colisiones se reimplementó la misma función de hash en Python (\path{benchmark_colisiones.py}) y se validó contra vectores de prueba conocidos de MurmurHash3 x86\_32 (por ejemplo, \texttt{"hello"} $\to$ \texttt{0x248BFA47}) antes de procesar el dataset.
+
+\section{Evaluación preliminar de colisiones}
+Si $k$ etiquetas distintas se reparten en $d$ cubos, la fracción esperada de bits encendidos es $1-(1-1/d)^k$ y el número esperado de pares colisionados es $\binom{k}{2}/d$.
+
+\input{resultados_avance/tabla_colisiones}
+
+Con $k=131\,620$ y $d=65\,536$ se observaron 56\,700 bits ocupados (86.5173\%) frente a 86.5794\% teóricos, y 132\,445 pares colisionados frente a 132\,169 esperados: el hash se comporta como se predice. El 86.60\% de las etiquetas comparte cubo con al menos otra etiqueta del vocabulario global; la carga máxima observada fue de 11 etiquetas en un mismo bit.
+
+\input{resultados_avance/tabla_colisiones_escala}
+
+La Tabla~\ref{tab:colisiones_escala} y la Figura~\ref{fig:colisiones} muestran que la ocupación crece según el modelo teórico. La consecuencia relevante no es la colisión global, sino su efecto sobre cada vector de película.
+
+\input{resultados_avance/tabla_perdida}
+
+Cada película etiquetada tiene 20.87 etiquetas distintas en promedio y 20.84 bits encendidos: la pérdida media es de apenas 0.019\% y el 98.29\% de las películas no pierde ninguna etiqueta. Aunque la colisión global es frecuente, rara vez coincide dentro de una misma película porque cada vector es muy disperso.
+
+\input{resultados_avance/tabla_sensibilidad}
+
+La Tabla~\ref{tab:sensibilidad} y la Figura~\ref{fig:sensibilidad} justifican la dimensión elegida. Al reducir $d$ de $2^{18}$ a $2^{16}$ la memoria cae de 2\,737 a 684 MiB y la pérdida por película sólo sube de 0.004\% a 0.019\%; en cambio, la densidad del perfil de usuario pasa del 4.18\% al 15.23\% de bits encendidos. A partir de $2^{15}$ esa densidad alcanza 27.22\% y en $2^{14}$ llega a 44.69\%, muy cerca del 50\% aleatorio, mientras la ocupación del espacio es prácticamente total. Por eso $2^{16}$ es el punto de equilibrio: reduce memoria sin que el vector de usuario pierda poder discriminativo. Dado que $\Delta\text{logit}=\Delta D_H/(d\,T)$, la temperatura se reescaló de $5\cdot10^{-5}$ a $2\cdot10^{-4}$ para mantener $d\,T\approx13$ y preservar el comportamiento del muestreo.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{sensibilidad_d}
+\caption{Ocupación y densidad del perfil al variar $d$. La línea punteada marca el 50\% de bits encendidos (azar).}
+\label{fig:sensibilidad}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\linewidth]{colisiones_vs_tags}
+\caption{Ocupación observada y teórica del espacio de $2^{16}$ bits al crecer el vocabulario.}
+\label{fig:colisiones}
+\end{figure}
+
+\section{Benchmarking de uso de memoria RAM}
+Se compararon tres representaciones sobre el mismo dataset. El vocabulario explícito se midió sumando los tamaños del diccionario y de sus claves y valores; la matriz CSR se midió con los arreglos \texttt{data}, \texttt{indices} e \texttt{indptr} de SciPy; el costo del hashing es $M \cdot d / 8$ bytes para $M=87\,585$ películas.
+
+\input{resultados_avance/tabla_memoria}
+
+El resultado es desfavorable al hashing en memoria absoluta: 684.26 MiB frente a 19.79 MiB, un factor de aproximadamente 35. La razón es que $d=2^{16}$ es fijo por película, mientras que el vocabulario real tiene sólo 131\,620 formas y la matriz de etiquetas es dispersa. La Figura~\ref{fig:memoria} proyecta linealmente el crecimiento del vocabulario: el enfoque explícito crece con $V$ y con el número de asociaciones, en tanto que el hashing se mantiene constante.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\linewidth]{memoria_vs_vocabulario}
+\caption{Memoria frente al crecimiento proyectado del vocabulario.}
+\label{fig:memoria}
+\end{figure}
+
+La ventaja del hashing no es, por lo tanto, menor RAM en este dataset, sino un costo predecible e independiente de $V$, ausencia de sincronización de diccionario y similitud computable con operaciones de bits. En la arquitectura ya implementada, \path{serve.py} abre el archivo de vectores con \texttt{np.memmap}, de modo que los 684.26 MiB son tamaño de almacenamiento mapeado y no memoria residente obligatoria. La medición reportada es el tamaño de la representación, no el pico de RSS del proceso. Conviene notar que la recuperación recorre todas las películas, por lo que un escaneo completo termina tocando todas las páginas mapeadas; eliminar ese costo exigiría un índice disperso, que queda fuera de este avance.
+
+\section{Conclusiones y estado del avance}
+Se cumplen las tres actividades planificadas para el avance: análisis descriptivo y limpieza de etiquetas, pipeline de hashing y cuantización binaria, y evaluación preliminar de colisiones y memoria. El hash respeta la teoría y el impacto de colisiones en los vectores de película es despreciable; el costo de memoria del código binario es el compromiso a revisar en la etapa final.
+
+Quedan fuera de este avance, según lo planificado, la ponderación no lineal $w(r)$, el módulo de recuperación en dos etapas con Softmax con temperatura y las pruebas de escalabilidad, latencia y diversidad. Los experimentos son reproducibles con \texttt{make analisis} y \texttt{make benchmark}; \texttt{make informe} regenera este documento a partir de las tablas automáticas en \path{resultados_avance/}.
+
+\end{document}

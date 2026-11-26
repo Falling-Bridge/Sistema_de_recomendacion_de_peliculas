@@ -4,12 +4,16 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Cursor, Write};
 use std::time::Instant;
 
-const NUM_BITS: usize = 1 << 18;      // 262,144 bits
-const NUM_BYTES: usize = NUM_BITS / 8; // 32,768 bytes
+const NUM_BITS: usize = 1 << 16;      // 65,536 bits
+const NUM_BYTES: usize = NUM_BITS / 8; // 8,192 bytes
+
+// Limpieza compartida con analisis_datos.py: recortar, colapsar espacios y minúsculas.
+fn normalizar_tag(tag: &str) -> String {
+    tag.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
 
 fn hash_tag_murmur3(tag: &str) -> usize {
-    let clean = tag.trim().to_lowercase();
-    let hash = murmur3_32(&mut Cursor::new(clean.as_bytes()), 0).unwrap_or(0);
+    let hash = murmur3_32(&mut Cursor::new(tag.as_bytes()), 0).unwrap_or(0);
     (hash as usize) % NUM_BITS
 }
 
@@ -45,7 +49,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let record = result?;
         let mid: u32 = record[1].parse()?;
         if let Some(&idx) = movie_id_to_idx.get(&mid) {
-            let bit_idx = hash_tag_murmur3(&record[2]);
+            let tag_norm = normalizar_tag(&record[2]);
+            if tag_norm.is_empty() {
+                continue;
+            }
+            let bit_idx = hash_tag_murmur3(&tag_norm);
             let byte_idx = bit_idx / 8;
             let bit_offset = bit_idx % 8;
             movie_vectors[(idx as usize) * NUM_BYTES + byte_idx] |= 1 << bit_offset;
@@ -72,6 +80,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("4. Guardando archivos binarios en ../artifacts/...");
     let mut vec_file = BufWriter::new(File::create("../artifacts/movie_vectors.bin")?);
     vec_file.write_all(&movie_vectors)?;
+
+    // El número de bits encendidos es estático por película. Guardarlo evita
+    // calcularlo en cada consulta y permite saltar las películas sin tags.
+    println!("   Precalculando popcount de cada película...");
+    let mut pop_file = BufWriter::new(File::create("../artifacts/movie_popcounts.bin")?);
+    for vector in movie_vectors.chunks_exact(NUM_BYTES) {
+        let total: u32 = vector.iter().map(|byte| byte.count_ones() as u32).sum();
+        let total = total.min(u16::MAX as u32) as u16;
+        pop_file.write_all(&total.to_le_bytes())?;
+    }
 
     let meta_file = BufWriter::new(File::create("../artifacts/metadata.bin")?);
     bincode::serialize_into(meta_file, &(&idx_to_movie_id, &movie_titles, &user_ratings))?;

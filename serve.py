@@ -4,26 +4,36 @@ import struct
 import time
 import numpy as np
 
-NUM_BITS = 2**18
+NUM_BITS = 2**16
 NUM_WORDS = NUM_BITS // 64
-TEMPERATURE = 0.00005  # Escala calibrada para Sim_H = 1 - (D_H / 2^18)
+TEMPERATURE = 0.0002  # Escala calibrada para Sim_H = 1 - (D_H / 2^16); d*T = 13.107
 
-# 1. Cargar librería compilada de C++ (Linux/macOS o Windows)
-lib_name = "libhamming.dll" if os.name == "nt" else "libhamming.so"
-lib = ctypes.CDLL(os.path.abspath(lib_name))
+# 1. Cargar librería compilada de C++ (Linux/macOS o Windows).
+#    HAMMING_LIB permite al microbenchmark comparar dos versiones del motor.
+lib_name = os.environ.get(
+    "HAMMING_LIB", "libhamming.dll" if os.name == "nt" else "libhamming.so"
+)
 
-lib.recommend_for_user.argtypes = [
-    ctypes.POINTER(ctypes.c_uint64),  # movie_vectors
-    ctypes.c_size_t,                    # num_movies
-    ctypes.POINTER(ctypes.c_uint32),  # watched_indices
-    ctypes.POINTER(ctypes.c_float),   # watched_ratings
-    ctypes.c_size_t,                    # num_watched
-    ctypes.c_float,                     # temperature
-    ctypes.c_uint32,                    # seed
-    ctypes.POINTER(ctypes.c_uint32),  # out_top20_indices
-    ctypes.POINTER(ctypes.c_uint32),  # out_top20_dists
-    ctypes.POINTER(ctypes.c_float),   # out_top20_probs
-]
+
+def configurar_argtypes(biblioteca):
+    biblioteca.recommend_for_user.argtypes = [
+        ctypes.POINTER(ctypes.c_uint64),  # movie_vectors
+        ctypes.POINTER(ctypes.c_uint16),  # movie_popcounts
+        ctypes.c_size_t,                  # num_movies
+        ctypes.POINTER(ctypes.c_uint32),  # watched_indices
+        ctypes.POINTER(ctypes.c_float),   # watched_ratings
+        ctypes.c_size_t,                  # num_watched
+        ctypes.c_float,                   # temperature
+        ctypes.c_uint32,                  # seed
+        ctypes.POINTER(ctypes.c_uint32),  # out_top20_indices
+        ctypes.POINTER(ctypes.c_uint32),  # out_top20_dists
+        ctypes.POINTER(ctypes.c_float),   # out_top20_probs
+    ]
+    biblioteca.recommend_for_user.restype = None
+    return biblioteca
+
+
+lib = configurar_argtypes(ctypes.CDLL(os.path.abspath(lib_name)))
 
 
 def load_bincode_metadata(path: str):
@@ -85,6 +95,12 @@ if __name__ == "__main__":
         mode="r",
         shape=(num_movies, NUM_WORDS),
     )
+    movie_popcounts = np.memmap(
+        "artifacts/movie_popcounts.bin",
+        dtype=np.uint16,
+        mode="r",
+        shape=(num_movies,),
+    )
     print(f"Sistema listo en {(time.perf_counter() - t_load) * 1000:.2f} ms ({num_movies} películas).")
 
     while True:
@@ -115,6 +131,7 @@ if __name__ == "__main__":
 
         lib.recommend_for_user(
             movie_vectors.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+            movie_popcounts.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
             num_movies,
             watched_idx.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
             watched_rat.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),

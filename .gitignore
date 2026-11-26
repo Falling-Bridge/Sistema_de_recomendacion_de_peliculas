@@ -29,3 +29,15 @@ __pycache__/
 
 # Archivos residuales de Windows (como el 'nul' que aparece arriba en tu Git)
 nul
+
+# Tablas de resultados del avance (el patrón *.csv de arriba ignora todo lo demás)
+!resultados_avance/*.csv
+
+# Auxiliares de LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.nav
+*.snm
+*.synctex.gz
