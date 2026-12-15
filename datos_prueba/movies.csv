@@ -1,0 +1,151 @@
+movieId,title,genres
+32,Twelve Monkeys (a.k.a. 12 Monkeys) (1995),Mystery|Sci-Fi|Thriller
+47,Seven (a.k.a. Se7en) (1995),Mystery|Thriller
+50,"Usual Suspects, The (1995)",Crime|Mystery|Thriller
+111,Taxi Driver (1976),Crime|Drama|Thriller
+260,Star Wars: Episode IV - A New Hope (1977),Action|Adventure|Sci-Fi
+293,Léon: The Professional (a.k.a. The Professional) (Léon) (1994),Action|Crime|Drama|Thriller
+296,Pulp Fiction (1994),Comedy|Crime|Drama|Thriller
+318,"Shawshank Redemption, The (1994)",Crime|Drama
+356,Forrest Gump (1994),Comedy|Drama|Romance|War
+480,Jurassic Park (1993),Action|Adventure|Sci-Fi|Thriller
+527,Schindler's List (1993),Drama|War
+541,Blade Runner (1982),Action|Sci-Fi|Thriller
+589,Terminator 2: Judgment Day (1991),Action|Sci-Fi
+593,"Silence of the Lambs, The (1991)",Crime|Horror|Thriller
+608,Fargo (1996),Comedy|Crime|Drama|Thriller
+778,Trainspotting (1996),Comedy|Crime|Drama
+858,"Godfather, The (1972)",Crime|Drama
+924,2001: A Space Odyssey (1968),Adventure|Drama|Sci-Fi
+1036,Die Hard (1988),Action|Crime|Thriller
+1089,Reservoir Dogs (1992),Crime|Mystery|Thriller
+1136,Monty Python and the Holy Grail (1975),Adventure|Comedy|Fantasy
+1196,Star Wars: Episode V - The Empire Strikes Back (1980),Action|Adventure|Sci-Fi
+1197,"Princess Bride, The (1987)",Action|Adventure|Comedy|Fantasy|Romance
+1198,Raiders of the Lost Ark (Indiana Jones and the Raiders of the Lost Ark) (1981),Action|Adventure
+1199,Brazil (1985),Fantasy|Sci-Fi
+1200,Aliens (1986),Action|Adventure|Horror|Sci-Fi
+1203,12 Angry Men (1957),Drama
+1206,"Clockwork Orange, A (1971)",Crime|Drama|Sci-Fi|Thriller
+1210,Star Wars: Episode VI - Return of the Jedi (1983),Action|Adventure|Sci-Fi
+1213,Goodfellas (1990),Crime|Drama
+1214,Alien (1979),Horror|Sci-Fi
+1240,"Terminator, The (1984)",Action|Sci-Fi|Thriller
+1258,"Shining, The (1980)",Horror
+1265,Groundhog Day (1993),Comedy|Fantasy|Romance
+1270,Back to the Future (1985),Adventure|Comedy|Sci-Fi
+1274,Akira (1988),Action|Adventure|Animation|Sci-Fi
+1527,"Fifth Element, The (1997)",Action|Adventure|Comedy|Sci-Fi
+1653,Gattaca (1997),Drama|Sci-Fi|Thriller
+1682,"Truman Show, The (1998)",Comedy|Drama|Sci-Fi
+1704,Good Will Hunting (1997),Drama|Romance
+1732,"Big Lebowski, The (1998)",Comedy|Crime
+1748,Dark City (1998),Adventure|Film-Noir|Sci-Fi|Thriller
+2028,Saving Private Ryan (1998),Action|Drama|War
+2288,"Thing, The (1982)",Action|Horror|Sci-Fi|Thriller
+2571,"Matrix, The (1999)",Action|Sci-Fi|Thriller
+2762,"Sixth Sense, The (1999)",Drama|Horror|Mystery
+2858,American Beauty (1999),Drama|Romance
+2959,Fight Club (1999),Action|Crime|Drama|Thriller
+2997,Being John Malkovich (1999),Comedy|Drama|Fantasy
+3000,Princess Mononoke (Mononoke-hime) (1997),Action|Adventure|Animation|Drama|Fantasy
+3147,"Green Mile, The (1999)",Crime|Drama
+3535,American Psycho (2000),Crime|Horror|Mystery|Thriller
+3578,Gladiator (2000),Action|Adventure|Drama
+3949,Requiem for a Dream (2000),Drama
+4011,Snatch (2000),Comedy|Crime|Thriller
+4226,Memento (2000),Mystery|Thriller
+4848,Mulholland Drive (2001),Crime|Drama|Film-Noir|Mystery|Thriller
+4878,Donnie Darko (2001),Drama|Mystery|Sci-Fi|Thriller
+4963,Ocean's Eleven (2001),Crime|Thriller
+4973,"Amelie (Fabuleux destin d'Amélie Poulain, Le) (2001)",Comedy|Romance
+4993,"Lord of the Rings: The Fellowship of the Ring, The (2001)",Adventure|Fantasy
+4995,"Beautiful Mind, A (2001)",Drama|Romance
+5418,"Bourne Identity, The (2002)",Action|Mystery|Thriller
+5618,Spirited Away (Sen to Chihiro no kamikakushi) (2001),Adventure|Animation|Fantasy
+5952,"Lord of the Rings: The Two Towers, The (2002)",Adventure|Fantasy
+5989,Catch Me If You Can (2002),Crime|Drama
+6539,Pirates of the Caribbean: The Curse of the Black Pearl (2003),Action|Adventure|Comedy|Fantasy
+6711,Lost in Translation (2003),Comedy|Drama|Romance
+6874,Kill Bill: Vol. 1 (2003),Action|Crime|Thriller
+6942,Love Actually (2003),Comedy|Drama|Romance
+7147,Big Fish (2003),Drama|Fantasy|Romance
+7153,"Lord of the Rings: The Return of the King, The (2003)",Action|Adventure|Drama|Fantasy
+7254,The Butterfly Effect (2004),Drama|Sci-Fi|Thriller
+7361,Eternal Sunshine of the Spotless Mind (2004),Drama|Romance|Sci-Fi
+7438,Kill Bill: Vol. 2 (2004),Action|Drama|Thriller
+8874,Shaun of the Dead (2004),Comedy|Horror
+27773,Old Boy (2003),Mystery|Thriller
+32587,Sin City (2005),Action|Crime|Film-Noir|Mystery|Thriller
+44191,V for Vendetta (2006),Action|Sci-Fi|Thriller|IMAX
+48394,"Pan's Labyrinth (Laberinto del fauno, El) (2006)",Drama|Fantasy|Thriller
+48516,"Departed, The (2006)",Crime|Drama|Thriller
+48774,Children of Men (2006),Action|Adventure|Drama|Sci-Fi|Thriller
+48780,"Prestige, The (2006)",Drama|Mystery|Sci-Fi|Thriller
+55247,Into the Wild (2007),Action|Adventure|Drama
+55820,No Country for Old Men (2007),Crime|Drama
+56367,Juno (2007),Comedy|Drama|Romance
+57669,In Bruges (2008),Comedy|Crime|Drama|Thriller
+58559,"Dark Knight, The (2008)",Action|Crime|Drama|IMAX
+59315,Iron Man (2008),Action|Adventure|Sci-Fi
+60069,WALL·E (2008),Adventure|Animation|Children|Romance|Sci-Fi
+60684,Watchmen (2009),Action|Drama|Mystery|Sci-Fi|Thriller|IMAX
+68157,Inglourious Basterds (2009),Action|Drama|War
+68237,Moon (2009),Drama|Mystery|Sci-Fi|Thriller
+68358,Star Trek (2009),Action|Adventure|Sci-Fi|IMAX
+68954,Up (2009),Adventure|Animation|Children|Drama
+70286,District 9 (2009),Mystery|Sci-Fi|Thriller
+71535,Zombieland (2009),Action|Comedy|Horror
+72998,Avatar (2009),Action|Adventure|Sci-Fi|IMAX
+74458,Shutter Island (2010),Drama|Mystery|Thriller
+79132,Inception (2010),Action|Crime|Drama|Mystery|Sci-Fi|Thriller|IMAX
+79702,Scott Pilgrim vs. the World (2010),Action|Comedy|Fantasy|Musical|Romance
+81591,Black Swan (2010),Drama|Thriller
+85414,Source Code (2011),Action|Drama|Mystery|Sci-Fi|Thriller
+88129,Drive (2011),Crime|Drama|Film-Noir|Thriller
+89745,"Avengers, The (2012)",Action|Adventure|Sci-Fi|IMAX
+94959,Moonrise Kingdom (2012),Comedy|Drama|Romance
+96610,Looper (2012),Action|Crime|Sci-Fi
+97752,Cloud Atlas (2012),Drama|Sci-Fi|IMAX
+99114,Django Unchained (2012),Action|Drama|Western
+101864,Oblivion (2013),Action|Adventure|Sci-Fi|IMAX
+102125,Iron Man 3 (2013),Action|Sci-Fi|Thriller|IMAX
+104841,Gravity (2013),Action|Sci-Fi|IMAX
+106782,"Wolf of Wall Street, The (2013)",Comedy|Crime|Drama
+106920,Her (2013),Drama|Romance|Sci-Fi
+109374,"Grand Budapest Hotel, The (2014)",Comedy|Drama
+109487,Interstellar (2014),Sci-Fi|IMAX
+111759,Edge of Tomorrow (2014),Action|Sci-Fi|IMAX
+112552,Whiplash (2014),Drama
+112556,Gone Girl (2014),Drama|Thriller
+112852,Guardians of the Galaxy (2014),Action|Adventure|Sci-Fi
+115713,Ex Machina (2015),Drama|Sci-Fi|Thriller
+116797,The Imitation Game (2014),Drama|Thriller|War
+122882,Mad Max: Fury Road (2015),Action|Adventure|Sci-Fi|Thriller
+122886,Star Wars: Episode VII - The Force Awakens (2015),Action|Adventure|Fantasy|Sci-Fi|IMAX
+122904,Deadpool (2016),Action|Adventure|Comedy|Sci-Fi
+122906,Black Panther (2017),Action|Adventure|Sci-Fi
+122912,Avengers: Infinity War - Part I (2018),Action|Adventure|Sci-Fi
+122914,Avengers: Infinity War - Part II (2019),Action|Adventure|Sci-Fi
+122916,Thor: Ragnarok (2017),Action|Adventure|Sci-Fi
+122918,Guardians of the Galaxy 2 (2017),Action|Adventure|Sci-Fi
+128360,The Hateful Eight (2015),Western
+134130,The Martian (2015),Adventure|Drama|Sci-Fi
+140956,Ready Player One,Action|Sci-Fi|Thriller
+143355,Wonder Woman (2017),Action|Adventure|Fantasy
+148626,"Big Short, The (2015)",Drama
+164179,Arrival (2016),Sci-Fi
+166528,Rogue One: A Star Wars Story (2016),Action|Adventure|Fantasy|Sci-Fi
+168250,Get Out (2017),Horror
+176371,Blade Runner 2049 (2017),Sci-Fi
+182715,Annihilation (2018),Adventure|Mystery|Sci-Fi|Thriller
+183869,Hereditary (2018),(no genres listed)
+187593,Deadpool 2 (2018),Action|Comedy|Sci-Fi
+195159,Spider-Man: Into the Spider-Verse (2018),Action|Adventure|Animation|Sci-Fi
+201340,The Lighthouse (2019),Drama|Fantasy|Horror
+201646,Midsommar (2019),Drama|Horror|Mystery
+202429,Once Upon a Time in Hollywood (2019),Comedy|Drama
+202439,Parasite (2019),Comedy|Drama
+204698,Joker (2019),Crime|Drama|Thriller
+207313,Knives Out (2019),Comedy|Crime|Drama|Mystery|Thriller
+270698,Everything Everywhere All at Once (2022),Action|Comedy|Sci-Fi

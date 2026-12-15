@@ -2,6 +2,7 @@ use murmur3::murmur3_32;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Cursor, Write};
+use std::path::PathBuf;
 use std::time::Instant;
 
 const NUM_BITS: usize = 1 << 16;      // 65,536 bits
@@ -19,11 +20,22 @@ fn hash_tag_murmur3(tag: &str) -> usize {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start_total = Instant::now();
-    fs::create_dir_all("../artifacts")?;
+
+    // Rutas configurables: cargo run --release -- [directorio_datos] [directorio_salida]
+    // Por defecto se mantiene el layout original del proyecto.
+    let args: Vec<String> = std::env::args().collect();
+    let mut ruta_datos = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("../ml-32m"));
+    if !ruta_datos.join("movies.csv").exists()
+        && ruta_datos.join("ml-32m").join("movies.csv").exists()
+    {
+        ruta_datos = ruta_datos.join("ml-32m");
+    }
+    let ruta_salida = PathBuf::from(args.get(2).map(String::as_str).unwrap_or("../artifacts"));
+    fs::create_dir_all(&ruta_salida)?;
 
     // 1. Leer catálogo de películas
     println!("1. Leyendo catálogo de películas (movies.csv)...");
-    let mut movies_rdr = csv::Reader::from_path("../ml-32m/movies.csv")?;
+    let mut movies_rdr = csv::Reader::from_path(ruta_datos.join("movies.csv"))?;
     let mut movie_id_to_idx: HashMap<u32, u32> = HashMap::new(); 
     let mut idx_to_movie_id: Vec<u32> = Vec::new(); 
     let mut movie_titles: Vec<String> = Vec::new();
@@ -44,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Hashear tags y encender bits
     println!("2. Procesando tags con MurmurHash3 (tags.csv)...");
-    let mut tags_rdr = csv::Reader::from_path("../ml-32m/tags.csv")?;
+    let mut tags_rdr = csv::Reader::from_path(ruta_datos.join("tags.csv"))?;
     for result in tags_rdr.records() {
         let record = result?;
         let mid: u32 = record[1].parse()?;
@@ -62,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 3. Indexar 32M de ratings por usuario
     println!("3. Indexando historial de usuarios (ratings.csv)...");
-    let mut ratings_rdr = csv::Reader::from_path("../ml-32m/ratings.csv")?;
+    let mut ratings_rdr = csv::Reader::from_path(ruta_datos.join("ratings.csv"))?;
     let mut user_ratings: HashMap<u32, Vec<(u32, f32)>> = HashMap::new();
 
     for result in ratings_rdr.records() {
@@ -77,21 +89,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 4. Guardar artefactos binarios en ../artifacts/
-    println!("4. Guardando archivos binarios en ../artifacts/...");
-    let mut vec_file = BufWriter::new(File::create("../artifacts/movie_vectors.bin")?);
+    println!("4. Guardando archivos binarios en {}...", ruta_salida.display());
+    let mut vec_file = BufWriter::new(File::create(ruta_salida.join("movie_vectors.bin"))?);
     vec_file.write_all(&movie_vectors)?;
 
     // El número de bits encendidos es estático por película. Guardarlo evita
     // calcularlo en cada consulta y permite saltar las películas sin tags.
     println!("   Precalculando popcount de cada película...");
-    let mut pop_file = BufWriter::new(File::create("../artifacts/movie_popcounts.bin")?);
+    let mut pop_file = BufWriter::new(File::create(ruta_salida.join("movie_popcounts.bin"))?);
     for vector in movie_vectors.chunks_exact(NUM_BYTES) {
         let total: u32 = vector.iter().map(|byte| byte.count_ones() as u32).sum();
         let total = total.min(u16::MAX as u32) as u16;
         pop_file.write_all(&total.to_le_bytes())?;
     }
 
-    let meta_file = BufWriter::new(File::create("../artifacts/metadata.bin")?);
+    let meta_file = BufWriter::new(File::create(ruta_salida.join("metadata.bin"))?);
     bincode::serialize_into(meta_file, &(&idx_to_movie_id, &movie_titles, &user_ratings))?;
 
     println!(

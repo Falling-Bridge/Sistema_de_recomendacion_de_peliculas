@@ -1,0 +1,4 @@
+slice_start=0
+temperature=0.0005
+alpha=1.8
+beta=2.5

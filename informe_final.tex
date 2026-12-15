@@ -1,0 +1,255 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1.6cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{amsmath}
+\hypersetup{colorlinks=true,linkcolor=black,urlcolor=blue,citecolor=black}
+\graphicspath{{resultados_avance/}{resultados_final/}}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{3pt}
+\captionsetup{font=small,skip=4pt}
+
+\title{Sistema de recomendación escalable basado en feature hashing y búsqueda por distancia de Hamming}
+\author{Máximo Beltrán, Lucas Morales}
+\date{Tópicos en Grandes Volúmenes de Datos \\ Entrega final, diciembre de 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.2em}
+
+\begin{abstract}
+Presentamos un sistema de recomendación de películas que sustituye el vocabulario explícito de etiquetas por una representación binaria de tamaño fijo construida con \emph{feature hashing}. Cada película se codifica como un vector de $d=2^{16}$ bits mediante MurmurHash3 sobre sus tags normalizados, y el perfil de un usuario se obtiene acumulando ponderaciones no lineales de sus calificaciones. La recuperación calcula la distancia de Hamming entre el perfil y todas las películas en paralelo, descarta las películas vistas y sin tags, conserva un top-30 por hilo y muestrea 20 recomendaciones desde ese segmento con softmax a temperatura $T=5\cdot10^{-4}$. Los hiperparámetros --incluida la ausencia de recorte y el exponente negativo de $w(r)$-- se seleccionaron mediante un barrido empírico con restricciones de cobertura y novedad. El sistema se implementa como un ETL en Rust, un motor en C++/OpenMP expuesto por FFI y un orquestador en Python con mapeo de memoria. Sobre MovieLens 32M (32\,000\,204 calificaciones) se evalúa la calidad con una separación temporal por usuario, se comparan ablaciones de la ponderación, del recorte y de la temperatura, y se mide latencia, escalabilidad y diversidad. Los resultados muestran una ocupación del espacio acorde con la teoría (86.52\% observada vs.\ 86.58\% esperada), una pérdida media por colisión del 0.019\% dentro de cada película, latencias interactivas del orden de decenas de milisegundos y una compensación explícita entre precisión, cobertura y memoria (684 MiB de códigos binarios frente a 19.79 MiB de una representación dispersa). Se discuten críticamente estas compensaciones y las limitaciones del enfoque.
+\end{abstract}
+
+\section{Introducción}
+
+\subsection{Definición del problema}
+
+Los sistemas de recomendación de contenido operan sobre matrices usuario--ítem extremadamente dispersas. En MovieLens 32M hay 32\,000\,204 calificaciones repartidas entre 200\,948 usuarios y 84\,432 películas calificadas, lo que produce una densidad de apenas 0.1886\%. A esta escala, almacenar un vector por usuario y por ítem en un espacio de dimensionalidad igual al vocabulario es costoso y frágil: el vocabulario de etiquetas crece y cambia con el tiempo, de modo que cualquier diccionario requiere mantenimiento y reentrenamiento.
+
+El problema que abordamos es el siguiente: \emph{dado el historial de calificaciones de un usuario y las etiquetas associateadas a las películas, producir una lista corta de películas no vistas, similares a sus preferencias, en milisegundos, sin mantener un vocabulario explícito y sin cargar la matriz completa en memoria residente}. La relevancia es práctica: en un catálogo con cientos de miles de ítems, la recomendación debe ser rápida, estable ante tags nuevos y capaz de evitar la repetición constante de los ítems más populares.
+
+La dificultad central es triple. Primero, la \emph{dispersión}: casi todas las entradas usuario--película están vacías, por lo que los métodos basados en co-ocurrencia tienen poco qué aprovechar. Segundo, el \emph{vocabulario dinámico}: las etiquetas son texto libre producido por usuarios, con variantes de caso y espaciado. Tercero, la \emph{latencia}: un escaneo exhaustivo sobre 87\,585 películas debe completarse dentro de un presupuesto interactivo.
+
+\subsection{Soluciones existentes}
+
+El filtrado colaborativo vecinal (Sarwar et al., \emph{Item-Based Collaborative Filtering Recommendation Algorithms}, WWW 2001) calcula similitudes entre ítems a partir de la matriz de calificaciones. Es efectivo en catálogos pequeños, pero sobre una matriz de 200k $\times$ 87k con densidad 0.19\% requiere una matriz dispersa grande y recálculos periódicos de similitud.
+
+La arquitectura de recuperación en dos etapas popularizada por Covington et al. (\emph{Deep Neural Networks for YouTube Recommendations}, RecSys 2016) resuelve la escala con un generador de candidatos rápido seguido de un ranking fino. Su coste es la complejidad operativa: embeddings entrenados, un índice de vecinos aproximados y un servicio de inferencia.
+
+El \emph{feature hashing} (Weinberger et al., \emph{Feature Hashing for Large Scale Multitask Learning}, ICML 2009) y las técnicas de similitud por hashing sensibles a la localidad (Indyk y Motwani, STOC 1998) ofrecen una alternativa: mapear características a cubos con una función hash determinista, eliminando el diccionario y haciendo que la huella de memoria sea fija e independiente del tamaño del vocabulario. El coste son colisiones, que deben cuantificarse.
+
+\subsection{Aportes y organización}
+
+Combinamos estas ideas en un pipeline de tres etapas: un ETL que construye vectores binarios de película con feature hashing, un motor que pondera las calificaciones del usuario y recupera por distancia de Hamming, y un orquestador que sirve las recomendaciones con mapeo de memoria. El documento describe la solución (Sección~\ref{sec:solucion}), la metodología experimental (Sección~\ref{sec:metodologia}), los resultados sobre representación, calidad y desempeño (Secciones~\ref{sec:representacion}--\ref{sec:desempeno}) y una discusión crítica (Sección~\ref{sec:discusion}).
+
+\section{Idea de solución propuesta}
+\label{sec:solucion}
+
+\subsection{Representación de películas}
+
+Sea $T_m$ el conjunto de etiquetas normalizadas de la película $m$ y $h(\tau)=\operatorname{MurmurHash3}_0(\tau)\bmod d$ con $d=2^{16}$. La película se codifica como
+\begin{equation}
+b_{m,k} = \bigvee_{\tau \in T_m} \mathbf{1}[h(\tau)=k], \qquad k=0,\dots,d-1,
+\end{equation}
+empaquetando los $d$ bits en $d/8=8192$ bytes. La operación OR hace que repetir una etiqueta sea idempotente. No se mantiene ningún diccionario: una etiqueta nunca vista se vectoriza aplicando la misma función hash, sin reentrenamiento.
+
+\subsection{Perfil de usuario}
+
+Para cada película vista $m$ con calificación $r$ se define una ponderación no lineal
+\begin{equation}
+w(r)=
+\begin{cases}
+(r-3)^{1.8}, & r>3,\\
+-(3-r)^{1.5}, & r<3,\\
+0, & r=3.
+\end{cases}
+\end{equation}
+El acumulador $a_k=\sum_{m\ \mathrm{vista}} w(r_m)\,\mathbf{1}[b_{m,k}=1]$ se binariza con umbral estricto $u_k=\mathbf{1}[a_k>0]$. Así, las calificaciones altas refuerzan bits y las bajas los penalizan; las calificaciones neutras no aportan. El exponente mayor para $r>3$ que para $r<3$ refleja que una valoración alta es una señal más decisiva que una baja.
+
+\subsection{Recuperación y muestreo}
+
+El perfil y cada película se comparan por distancia de Hamming:
+\begin{equation}
+D_H(m)=\sum_{w=0}^{d/64-1}\operatorname{popcount}\!\left(u_w \oplus b_{m,w}\right),
+\end{equation}
+donde cada palabra tiene 64 bits. La búsqueda recorre todas las películas, omite las ya vistas (máscara plana) y las que tienen $\operatorname{popcount}(b_m)=0$ (precalculado en el ETL). Cada hilo OpenMP conserva un heap acotado de 30 candidatos y al final se fusionan en un heap global ordenado por (distancia, índice).
+
+La configuración inicial descartaba las diez mejores posiciones y trabajaba con el segmento $[10,30]$ como mecanismo anti-burbuja. El barrido de la Sección~\ref{sec:sintonizacion} mostró que esa hipótesis no se confirmaba: muestrear desde el top-30 completo dio mayor nDCG y mayor cobertura, por lo que la configuración final usa $\text{slice\_start}=0$. Sobre los 30 candidatos se calcula $\mathrm{Sim}_H=1-D_H/d$ y una softmax con temperatura $T=5\cdot10^{-4}$ ($dT=32.768$). Finalmente se muestean 20 películas sin reemplazo y se ordenan por probabilidad decreciente. La aleatoriedad controlada introduce diversidad sin abandonar la vecindad del perfil.
+
+\subsection{Arquitectura e implementación}
+
+El ETL en Rust (\path{etl_rust/src/main.rs}) produce tres artefactos: \path{movie_vectors.bin}, \path{movie_popcounts.bin} y \path{metadata.bin} (índices, títulos e historiales serializados con \texttt{bincode}). El motor C++ (\path{engine_cpp/hamming_engine.cpp}) se compila como \path{libhamming.so} con $-O3$ $-march=native$ $-fopenmp$ y expone una única función FFI. El orquestador (\path{serve.py}) deserializa los metadatos en Python puro, abre los vectores con \texttt{np.memmap} y llama al motor con arreglos contiguos. Esta separación permite cambiar el motor sin tocar la interfaz y mantiene la memoria residente baja en el proceso Python.
+
+\section{Metodología y datos experimentales}
+\label{sec:metodologia}
+
+\subsection{Datos y limpieza}
+
+Se utiliza MovieLens 32M (\url{https://files.grouplens.org/datasets/movielens/ml-32m.zip}). Las calificaciones se leen en bloques de dos millones de filas. La normalización de tags --recortar, colapsar espacios internos y pasar a minúsculas-- está implementada de forma idéntica en Python y Rust, de modo que el análisis y los artefactos comparten criterio.
+
+\input{resultados_avance/tabla_descriptiva}
+
+\input{resultados_avance/tabla_limpieza}
+
+La limpieza reduce 140\,980 formas crudas a 131\,620 normalizadas y elimina seis etiquetas vacías. Los duplicados usuario--película--etiqueta no requieren tratamiento explícito por la idempotencia del OR bit a bit.
+
+\subsection{Protocolo de evaluación y métricas}
+
+Para la evaluación final se seleccionan 120 usuarios con entre 50 y 2000 calificaciones (muestra aleatoria con semilla fija). El historial de cada usuario se ordena por marca de tiempo y se divide 80/20: el 20\% más reciente se reserva como prueba. Se considera relevante toda película de prueba con $r\ge4$.
+
+Las métricas de calidad son precisión, recuperación, \emph{hit rate} y nDCG@20. La diversidad se mide como la distancia de Hamming media entre pares de películas recomendadas (normalizada por $d$) y la cobertura como el número de películas distintas recomendadas sobre el conjunto de películas con tags. El desempeño se reporta como mediana, p95 y aceleración frente a una versión de referencia. Antes de medir, la implementación de referencia en Python se valida contra el motor C++: para varios usuarios, todo ítem devuelto por el motor pertenece al top-30 de la referencia.
+
+\section{Evaluación I: representación, colisiones y memoria}
+\label{sec:representacion}
+
+La fracción esperada de bits ocupados al repartir $k$ etiquetas en $d$ cubos es $1-(1-1/d)^k$ y el número esperado de pares colisionados es $\binom{k}{2}/d$.
+
+\input{resultados_avance/tabla_colisiones}
+
+Con $k=131\,620$ y $d=65\,536$ se observan 56\,700 bits ocupados (86.5173\%) frente a 86.5794\% teóricos, y 132\,445 pares colisionados frente a 132\,169 esperados. El hash se comporta según el modelo.
+
+\input{resultados_avance/tabla_perdida}
+
+La consecuencia relevante no es la colisión global, sino su efecto por película: cada película etiquetada tiene 20.87 etiquetas distintas y 20.84 bits encendidos en promedio, con una pérdida media de 0.019\% y 98.29\% de películas sin pérdida. La dispersión de cada vector compensa la alta tasa global de colisiones.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\linewidth]{colisiones_vs_tags}
+\caption{Ocupación observada y teórica del espacio de $2^{16}$ bits al crecer el vocabulario.}
+\end{figure}
+
+\input{resultados_avance/tabla_sensibilidad}
+
+La Tabla~\ref{tab:sensibilidad} y la Figura~\ref{fig:sensibilidad_final} justifican $d=2^{16}$. Al bajar de $2^{18}$ a $2^{16}$ la memoria cae de 2737 a 684 MiB y la pérdida sólo sube de 0.004\% a 0.019\%, pero la densidad del perfil pasa de 4.18\% a 15.23\%. En $2^{14}$ la densidad alcanza 44.69\%, peligrosamente cerca del 50\% aleatorio: el perfil deja de discriminar.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{sensibilidad_d}
+\caption{Ocupación y densidad del perfil al variar $d$; la línea punteada marca el 50\% (azar).}
+\label{fig:sensibilidad_final}
+\end{figure}
+
+\input{resultados_avance/tabla_memoria}
+
+El hashing es desfavorable en memoria absoluta: 684.26 MiB frente a 19.79 MiB del enfoque explícito. Su ventaja es un costo $O(Md/8)$ predecible e independiente de $V$, sin diccionario que sincronizar y con similitud computable mediante operaciones de bits. En el servicio, \path{np.memmap} evita cargar los 684 MiB como memoria residente obligatoria, aunque un escaneo completo termina tocando todas las páginas mapeadas.
+
+\section{Evaluación II: calidad, diversidad y ablaciones}
+\label{sec:calidad}
+
+\input{resultados_final/tabla_calidad}
+
+La Tabla~\ref{tab:calidad} compara el sistema propuesto contra siete variantes y dos baselines, con P@20, R@20, Hit@20 y nDCG@20 sobre las películas de prueba con calificación alta, además de diversidad intra-lista, novedad y cobertura. Tras la sintonización el sistema obtiene P@20 = 3.12\% y nDCG@20 = 4.92\%, frente a 6.67\% y 8.89\% del baseline popular: la brecha se redujo a la mitad respecto de la configuración inicial (2.05\% / 2.42\%), pero no desapareció. La señal de tags supera ampliamente al baseline aleatorio (P@20 = 0.17\%), aunque el conjunto de prueba --construido con las interacciones más recientes-- sigue favoreciendo las películas populares. En compensación, el sistema ofrece mayor novedad (12.01 frente a 8.86) y mayor cobertura de catálogo (1.14\% frente a 0.23\%). El baseline aleatorio alcanza la mayor cobertura (4.44\%) pero con precisión casi nula, lo que confirma que la cobertura por sí sola no es un objetivo útil.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\linewidth]{precision_vs_diversidad}
+\caption{Compensación entre precisión@20 y diversidad intra-lista para las configuraciones evaluadas.}
+\end{figure}
+
+La ablación del recorte mostró que descartar los diez candidatos más cercanos reducía la precisión sin aumentar la cobertura en este protocolo: al muestrear 20 de 30 candidatos en lugar de los 20 fijos del segmento recortado, el sistema explora más y obtiene mejor nDCG y cobertura. Por eso la configuración final conserva el top-30 completo y delega la diversidad al muestreo probabilista y a la temperatura.
+
+\input{resultados_final/tabla_temperatura}
+
+La temperatura controla la forma teórica de la distribución de muestreo: con valores muy bajos el muestreo se aproxima a \emph{argmax} y con valores muy altos las probabilidades se aplanan. En la Tabla~\ref{tab:temperatura}, P@20 pasa de 3.03\% con $T=5\cdot10^{-5}$ a 3.12\% con $T=5\cdot10^{-4}$ y 2.95\% con $T=10^{-3}$: la variación es menor a dos décimas. Las distancias de Hamming del segmento están fuertemente empatadas, por lo que los logits diferencian poco y el muestreo es casi uniforme en este rango. El valor elegido, $T=5\cdot10^{-4}$, fue el mejor del barrido y mantiene $dT=32.768$ al cambiar $d$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\linewidth]{temperatura}
+\caption{Sensibilidad de la precisión@20 y de la diversidad intra-lista a la temperatura.}
+\end{figure}
+
+La ablación de $w(r)$ muestra una diferencia pequeña entre las dos ponderaciones informadas: la no lineal obtiene P@20 = 3.12\%, muy cerca de la lineal (3.16\%) y por encima de la constante (2.35\%). La constante produce mayor diversidad (1.37\%) pero la menor cobertura (0.48\%). Dado que el perfil se binariza con umbral cero, una película con peso negativo puede apagar bits encendidos por muchas positivas; en este dataset ese mecanismo no se traduce en mejor precisión, aunque sí en una lista menos concentrada que con $w$ constante.
+
+\section{Evaluación III: desempeño y escalabilidad}
+\label{sec:desempeno}
+
+\input{resultados_final/tabla_escalabilidad}
+
+La latencia crece de forma aproximadamente lineal con el número de películas, como corresponde a una búsqueda exhaustiva: cada película aporta 1024 operaciones de XOR y \texttt{popcount}. incluso así, el catálogo completo se recorre en decenas de milisegundos.
+
+\input{resultados_final/tabla_historial}
+
+El tamaño del historial afecta menos que el del catálogo: la acumulación de preferencias recorre las películas vistas, pero su costo es órdenes de magnitud menor que el escaneo de 87\,585 vectores. Por ello usuarios con historiales muy largos no degradan proporcionalmente la latencia.
+
+\input{resultados_final/tabla_hilos}
+
+El paralelismo OpenMP ofrece una ganancia moderada: de 48.45 ms con un hilo a 32.49 ms con cuatro (1.49$\times$). La sobrecarga de mantener y fusionar un heap por hilo y el hecho de que el bucle esté limitado por ancho de banda de memoria explican que el escalado sea muy inferior al ideal. La Tabla~\ref{tab:hilos} resume este comportamiento. Las mediciones por tamaño de catálogo presentan ruido (por ejemplo, 25k y 50k películas dan valores similares) por la variación de frecuencia y de estado de caché entre ejecuciones; la tendencia general es de crecimiento aproximadamente lineal.
+
+\input{resultados_final/tabla_speedup}
+
+La comparación con la versión de referencia cuantifica el efecto de las optimizaciones: máscara plana en lugar de búsqueda hash por película vista, omisión de películas sin tags, heap acotado en lugar de ordenar todos los candidatos y paralelismo. La latencia mediana baja de 99.02 ms a 29.75 ms, una aceleración de 3.33$\times$, y ambas versiones producen el mismo top-20 con la misma semilla, por lo que la ganancia es puramente de desempeño.
+
+\section{Sintonización de hiperparámetros}
+\label{sec:sintonizacion}
+
+Dado que la configuración inicial se eligió por análisis teórico y sensibilidad, se realizó una sintonización empírica con las mismas métricas del protocolo anterior. El criterio de selección fue \emph{maximizar nDCG@20 manteniendo al menos el 90\% de la cobertura y la novedad de la configuración inicial}. Este criterio evita que el optimizador destruya la ventaja diferencial del sistema --repartir recomendaciones-- para ganar unos décimos de precisión.
+
+La Etapa 1 barrió el inicio del segmento, $s\in\{0,2,4,6,8,10\}$, y la temperatura, $T\in\{5\cdot10^{-5},10^{-4},2\cdot10^{-4},5\cdot10^{-4},10^{-3},5\cdot10^{-3}\}$, con la ponderación original. Las distancias de Hamming se precalculan una sola vez por usuario y se reutilizan para toda la rejilla, de modo que el costo de la búsqueda está en el muestreo y no en el escaneo. La Etapa 2 barrió nueve pares de exponentes $(\alpha,\beta)$ de $w(r)$ sobre 40 usuarios, manteniendo $(s,T)$ fijos. La configuración ganadora se validó después sobre una muestra independiente de 120 usuarios (semilla 202), reportada en la tabla~\ref{tab:validacion}.
+
+\input{resultados_final/tabla_sintonizacion_slice_T}
+
+\input{resultados_final/tabla_sintonizacion_w}
+
+\input{resultados_final/tabla_validacion}
+
+En la muestra independiente la configuración sintonizada eleva P@20 de 2.46\% a 3.17\% y nDCG@20 de 2.92\% a 4.86\%, con cobertura 1.83\% frente a 1.40\%; la novedad baja apenas de 12.49 a 12.29. La mejora no se debe por tanto a sobreajuste sobre los usuarios del barrido.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{sintonizacion}
+\caption{nDCG@20 frente a la temperatura para distintos valores del recorte anti-burbuja.}
+\end{figure}
+
+La búsqueda muestra que $s=0$ domina a las configuraciones con recorte en nDCG y también en cobertura, por lo que la hipótesis anti-burbuja inicial no se sostiene con este protocolo: la diversidad proviene del muestreo estocástico sobre 30 candidatos, no de descartar los diez mejores. La temperatura tiene influencia moderada y el exponente negativo $\beta=2.5$ mejora la precisión frente a $\beta=1.5$. Los valores seleccionados se validan en la Sección~\ref{sec:discusion}.
+
+\section{Discusión crítica}
+\label{sec:discusion}
+
+Los resultados respaldan la viabilidad del enfoque, pero también exponen sus costos. El más visible es la precisión: el baseline popular sigue superando al sistema por un factor de dos (6.67\% vs.\ 3.12\% de P@20) porque la partición temporal reserva interacciones recientes que se concentran en películas ya populares. Para un despliegue real esto sugiere combinar la señal de contenido con un término de popularidad, en lugar de usar la similitud de tags como único criterio. El sistema compensa con novedad y cobertura, no con acierto.
+
+El segundo costo es la memoria: para este dataset, el hashing ocupa ~35 veces más que una representación dispersa con vocabulario explícito. La decisión no se justifica por ahorro de RAM, sino por predecibilidad y simplicidad operativa; el mapeo con \texttt{np.memmap} mitiga el impacto en el proceso de servicio, pero no lo elimina en un escaneo completo.
+
+El tercero es la sensibilidad a $d$. Reducir la dimensión ahorra memoria, pero incrementa la densidad del perfil porque más etiquetas comparten cubo. Cuando la densidad se acerca al 50\%, el vector de usuario se parece a uno aleatorio y la distancia de Hamming deja de separar preferencias. $2^{16}$ es un punto de equilibrio empírico, no un óptimo universal: con otro dataset o otro vocabulario habría que repetir el análisis de sensibilidad.
+
+El cuarto es la interpretación de la precisión. La cobertura de tags es del 58.60\%: una parte importante de las películas que un usuario calificó alto nunca podrá ser recomendada porque no tiene vector. Además, la distancia de Hamming con un perfil denso tiende a favorecer películas con pocos bits encendidos, no necesariamente las que comparten más tags con el usuario. El muestreo probabilista atenúa este efecto, pero no lo corrige. La evaluación temporal es más realista que una partición aleatoria, pues respeta el orden en que el usuario descubrió las películas, aunque puede penalizar el sistema por recomendaciones que el usuario habría hecho más tarde.
+
+Finalmente, la búsqueda es exhaustiva: la latencia escala linealmente con el catálogo. Un índice de vecinos aproximados o una estructura invertida sobre bits frecuentes reduciría el costo, pero añadiría complejidad y una aproximación que este trabajo prefirió evitar para mantener resultados exactos y reproducibles.
+
+\section{Conexiones con los contenidos del curso y trabajo futuro}
+
+Los materiales del curso y los papers de la propuesta inicial sugieren cinco extensiones directas de este trabajo.
+
+\textbf{LSH por bandas para recuperación sublineal.} Las clases de \emph{Sketches de similitud y LSH} y \emph{Clase LSH} muestran que una familia LSH amplificada por bandas convierte la búsqueda de vecinos en consultas a buckets: con $b$ bandas de $r$ bits, la probabilidad de que dos objetos con similitud $s$ sean candidatos es $1-(1-s^{r})^{b}$, una curva en S ajustable mediante $(r,b)$. Nuestro código binario de $2^{16}$ bits puede particionarse en bandas y consultar sólo los buckets del perfil, verificando después con Hamming exacto para eliminar falsos positivos. Esto ataca la limitación más clara del sistema --el escaneo de 87\,585 películas por consulta-- sin renunciar a la exactitud del resultado final. Para similitud coseno, SimHash (Charikar, 2002) y las familias $p$-estables ofrecen la misma receta con hiperplanos aleatorios.
+
+\textbf{Sketches de frecuencia para el sesgo de popularidad.} La clase de \emph{Sketches aleatorizados} describe Count-Min (error $\epsilon\|f\|_1$ con $w=e/\epsilon$, $d=\ln(1/\delta)$) y CountSketch (error $\epsilon\|f\|_2$, admite actualizaciones turnstile). Dado que el baseline popular superó a nuestro sistema en precisión, un estimador de popularidad mantenido en streaming y combinado con $\mathrm{Sim}_H$ en la softmax es una extensión natural y de bajo costo. Los \emph{learned sketches} (Hsu et al., ICLR 2019; Indyk et al., NeurIPS 2019) añaden un oráculo de \emph{heavy hitters} entrenado con datos pasados, conservando garantías de consistencia y robustez: mismo espacio y mismo costo de actualización, pero mejor precisión cuando la distribución es Zipf, como ocurre con las etiquetas.
+
+\textbf{Cotas de concentración.} Las clases de probabilidades (Markov, Chebyshev, Chernoff, Hoeffding) permiten complementar nuestras mediciones con garantías de alta probabilidad: la tasa de colisión $1/d$ y la ocupación $1-(1-1/d)^k$ pueden acotarse, y la diferencia entre precisión observada y esperada puede reportarse con intervalos de confianza en lugar de un único número. La calibración $dT=32.768$ también puede derivarse de la magnitud de los saltos de logit $\Delta D_H/(dT)$.
+
+\textbf{Cardinalidad en streaming.} HyperLogLog estima $F_0$ (elementos distintos) con $m=2^p$ registros de 5--6 bits; con 1024 registros (~640 bytes) el error relativo ronda el 4\%. Esto permite monitorizar en producción el crecimiento del vocabulario de tags, la cobertura de catálogo y la diversidad efectiva sin mantener conjuntos exactos, y decidir cuándo revisar $d$ o $T$.
+
+\textbf{Papers de la propuesta.} Weinberger et al. (2009) da la base teórica del feature hashing que implementamos; Luo et al. (2025) sitúa nuestro esquema dentro de la recuperación en espacios de hashing y sugiere variantes aprendidas; Durao \& Dolog (2012) respalda el uso de tags como señal de contenido. Finalmente, Li et al. (2010) --enfoque contextual bandit para recomendación personalizada-- aporta el marco principled para exploración/explotación: sustituir el muestreo heurístico por Thompson sampling o UCB permitiría decidir cuándo arriesgar una recomendación novedosa, atacando la burbuja de filtro con garantías teóricas en lugar de una temperatura fija.
+
+\section{Conclusiones y trabajo futuro}
+
+Se implementó y evaluó un sistema completo de recomendación basado en feature hashing y distancia de Hamming, con ETL en Rust, motor C++/OpenMP y orquestador Python. La representación respeta la teoría de colisiones, el impacto de éstas dentro de cada película es despreciable, la latencia es interactiva para el catálogo completo y las decisiones de diseño --$d=2^{16}$, $w(r)$ no lineal con $\beta=2.5$, top-30 sin recorte y $T=5\cdot10^{-4}$-- quedan justificadas con experimentos reproducibles y validadas en una muestra independiente.
+
+Como trabajo futuro se consideran: un índice aproximado que evite el escaneo completo, estrategias para ítems fríos sin tags, y una optimización conjunta de $d$ y $T$ sobre métricas de diversidad además de precisión.
+
+\section{Reproducibilidad}
+
+El código, los artefactos generados y las tablas están en
+\url{https://github.com/Falling-Bridge/Sistema_de_recomendacion_de_peliculas}.
+El archivo \path{readme.txt} describe la compilación y los ejemplos de ejecución; \path{resultados_final/} contiene las tablas y figuras de esta entrega y \path{resultados_avance/} las del avance. Los comandos \texttt{make build}, \texttt{make evaluacion}, \texttt{make escalabilidad} y \texttt{make informe\_final} regeneran el sistema y el documento.
+
+\end{document}

@@ -30,8 +30,13 @@ __pycache__/
 # Archivos residuales de Windows (como el 'nul' que aparece arriba en tu Git)
 nul
 
-# Tablas de resultados del avance (el patrón *.csv de arriba ignora todo lo demás)
+# Conjunto de datos de prueba y tablas finales (el patrón *.csv de arriba ignora todo lo demás)
+!datos_prueba/*.csv
 !resultados_avance/*.csv
+!resultados_final/*.csv
+
+# Artefactos generados del conjunto de prueba
+artifacts_prueba/
 
 # Auxiliares de LaTeX
 *.aux

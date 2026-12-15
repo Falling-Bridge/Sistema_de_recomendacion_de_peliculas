@@ -6,7 +6,7 @@ import numpy as np
 
 NUM_BITS = 2**16
 NUM_WORDS = NUM_BITS // 64
-TEMPERATURE = 0.0002  # Escala calibrada para Sim_H = 1 - (D_H / 2^16); d*T = 13.107
+TEMPERATURE = 0.0005  # Sintonizada: Sim_H = 1 - (D_H / 2^16); d*T = 32.768
 
 # 1. Cargar librería compilada de C++ (Linux/macOS o Windows).
 #    HAMMING_LIB permite al microbenchmark comparar dos versiones del motor.
@@ -84,19 +84,22 @@ def load_bincode_metadata(path: str):
 
 
 if __name__ == "__main__":
-    print("Cargando artefactos binarios en memoria...")
+    artifacts_dir = os.environ.get("ARTIFACTS_DIR", "artifacts")
+    print(f"Cargando artefactos binarios desde {artifacts_dir}...")
     t_load = time.perf_counter()
-    idx_to_movie_id, movie_titles, user_ratings = load_bincode_metadata("artifacts/metadata.bin")
+    idx_to_movie_id, movie_titles, user_ratings = load_bincode_metadata(
+        os.path.join(artifacts_dir, "metadata.bin")
+    )
     num_movies = len(idx_to_movie_id)
 
     movie_vectors = np.memmap(
-        "artifacts/movie_vectors.bin",
+        os.path.join(artifacts_dir, "movie_vectors.bin"),
         dtype=np.uint64,
         mode="r",
         shape=(num_movies, NUM_WORDS),
     )
     movie_popcounts = np.memmap(
-        "artifacts/movie_popcounts.bin",
+        os.path.join(artifacts_dir, "movie_popcounts.bin"),
         dtype=np.uint16,
         mode="r",
         shape=(num_movies,),

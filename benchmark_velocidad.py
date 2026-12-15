@@ -24,6 +24,7 @@ parser.add_argument("--baseline", default=None, help="segunda librería para com
 parser.add_argument("--reps", type=int, default=25, help="repeticiones cronometradas")
 parser.add_argument("--user", type=int, default=None, help="userId a consultar")
 parser.add_argument("--seed", type=int, default=12345, help="semilla fija para el muestreo")
+parser.add_argument("--guardar", action="store_true", help="guarda tabla_speedup en resultados_final/")
 args = parser.parse_args()
 
 # serve.py lee HAMMING_LIB al importarse, así que hay que fijarlo antes.
@@ -95,7 +96,7 @@ def resumen(nombre, muestras):
         f"{nombre:<30} mediana {statistics.median(muestras):8.3f} ms | "
         f"p95 {p95:8.3f} ms | min {ordenadas[0]:8.3f} ms"
     )
-    return statistics.median(muestras)
+    return statistics.median(muestras), p95
 
 
 def main():
@@ -106,19 +107,38 @@ def main():
     print(f"Repeticiones: {args.reps} | semilla: {args.seed}\n")
 
     actual = serve.lib
-    t_actual = resumen(args.lib or "libhamming (optimizada)",
-                       medir(actual, vectores, popcounts, num_movies, history))
+    t_actual, p95_actual = resumen(args.lib or "libhamming (optimizada)",
+                                   medir(actual, vectores, popcounts, num_movies, history))
 
     if args.baseline:
         base = serve.configurar_argtypes(ctypes.CDLL(os.path.abspath(args.baseline)))
-        t_base = resumen(args.baseline,
-                         medir(base, vectores, popcounts, num_movies, history))
+        t_base, p95_base = resumen(args.baseline,
+                                   medir(base, vectores, popcounts, num_movies, history))
 
         ref = ejecutar(base, vectores, popcounts, num_movies, history)
         nuevo = ejecutar(actual, vectores, popcounts, num_movies, history)
         identicos = all(np.array_equal(a, b) for a, b in zip(ref, nuevo))
         print(f"\nTop-20 idéntico: {'SÍ' if identicos else 'NO'}")
         print(f"Speedup (mediana): {t_base / t_actual:.2f}x")
+
+        if args.guardar:
+            from pathlib import Path
+            import avance_utils
+
+            avance_utils.RUTA_RESULTADOS = Path("resultados_final")
+            avance_utils.guardar_tabla(
+                [
+                    ("Referencia (naive, 1 hilo)", f"{t_base:.2f}", f"{p95_base:.2f}", "1.00x"),
+                    ("Optimizada (top-K + OpenMP)", f"{t_actual:.2f}", f"{p95_actual:.2f}",
+                     f"{t_base / t_actual:.2f}x"),
+                ],
+                "tabla_speedup",
+                ["Motor", "Mediana (ms)", "p95 (ms)", "Speedup"],
+                "Latencia de la versión optimizada frente a la referencia (mismo top-20). "
+                f"Top-20 idéntico: {'sí' if identicos else 'no'}.",
+                "tab:speedup",
+            )
+            print("Tabla guardada en resultados_final/tabla_speedup")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@
 constexpr size_t NUM_BITS = 65536;
 constexpr size_t NUM_WORDS = NUM_BITS / 64; // 1,024 palabras de 64 bits
 constexpr size_t TOP_K = 30;                // se conservan 30 candidatos
-constexpr size_t SLICE_START = 10;          // se descarta el top 10 (anti-burbuja)
+constexpr size_t SLICE_START = 0;          // sintonizado: muestrear desde el top-30 completo
 
 struct Candidate {
     uint32_t movie_idx;
@@ -59,7 +59,7 @@ inline void ofrecer_candidato(TopHeap& heap, const Candidate& candidato) {
 // 1. Ponderación no lineal según rating explícito w(r)
 inline float weight_rating(float r) {
     if (r > 3.0f) return std::pow(r - 3.0f, 1.8f);
-    if (r < 3.0f) return -std::pow(3.0f - r, 1.5f);
+    if (r < 3.0f) return -std::pow(3.0f - r, 2.5f);
     return 0.0f;
 }
 
@@ -163,7 +163,7 @@ std::vector<Candidate> find_hamming_candidates(
     return candidatos;
 }
 
-// 5. Top 30 y recorte del segmento [11..30]
+// 5. Segmento de candidatos [slice_start..30] (sintonizado: slice_start = 0)
 std::vector<Candidate> select_candidate_slice(
     const std::vector<Candidate>& candidatos,
     size_t slice_start = SLICE_START,
@@ -218,7 +218,8 @@ std::vector<RankedResult> sample_and_rank(
     std::vector<RankedResult> ranked;
     ranked.reserve(len);
 
-    for (size_t k = 0; k < len; ++k) {
+    const size_t n_out = std::min<size_t>(20, len);
+    for (size_t k = 0; k < n_out; ++k) {
         std::discrete_distribution<size_t> dist(weights.begin(), weights.end());
         size_t chosen = dist(rng);
 
@@ -276,7 +277,8 @@ void recommend_for_user(
     auto probs      = compute_softmax_probs(slice, temperature);
     auto final_list = sample_and_rank(slice, probs, seed);
 
-    for (size_t k = 0; k < final_list.size(); ++k) {
+    const size_t n_write = std::min<size_t>(20, final_list.size());
+    for (size_t k = 0; k < n_write; ++k) {
         out_top20_indices[k] = final_list[k].movie_idx;
         out_top20_dists[k]   = final_list[k].hamming_dist;
         out_top20_probs[k]   = final_list[k].prob;

@@ -11,7 +11,7 @@ else
     CXXFLAGS := -O3 -march=native -fopenmp -shared -fPIC
 endif
 
-.PHONY: build run clean analisis benchmark sensibilidad velocidad informe presentacion avance
+.PHONY: build run clean analisis benchmark sensibilidad velocidad evaluacion escalabilidad speedup sintonizar informe presentacion informe_final presentacion_final avance final build_test
 
 build:
 	@echo "Compilando C++ y ejecutando ETL en Rust..."
@@ -21,6 +21,14 @@ build:
 run:
 	@echo "Ejecutando recomendador..."
 	$(PYTHON) serve.py
+
+build_test:
+	@echo "Generando artefactos del conjunto de datos de prueba..."
+	cd etl_rust && cargo run --release -- ../datos_prueba ../artifacts_prueba
+
+run_test: build_test
+	@echo "Ejecutando recomendador sobre datos_prueba..."
+	ARTIFACTS_DIR=artifacts_prueba $(PYTHON) serve.py
 
 clean:
 	@echo "Limpiando compilados y artefactos..."
@@ -43,6 +51,23 @@ velocidad:
 	@echo "Midiendo latencia del motor de recomendación..."
 	$(PYTHON3) benchmark_velocidad.py
 
+evaluacion:
+	@echo "Evaluando calidad, diversidad y ablaciones..."
+	$(PYTHON3) evaluacion_final.py
+
+escalabilidad:
+	@echo "Midiendo escalabilidad y latencia..."
+	$(PYTHON3) benchmark_escalabilidad.py
+
+speedup:
+	@echo "Compilando motor de referencia y comparando speedup..."
+	$(CXX) -O3 -march=native -shared -fPIC engine_cpp/hamming_engine_naive.cpp -o /tmp/libhamming_naive.so
+	$(PYTHON3) benchmark_velocidad.py --baseline /tmp/libhamming_naive.so --guardar
+
+sintonizar:
+	@echo "Sintonizando hiperparámetros..."
+	$(PYTHON3) sintonizar.py
+
 informe:
 	@echo "Generando informe_avance.pdf..."
 	pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
@@ -53,7 +78,19 @@ presentacion:
 	pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
 	pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
 
+informe_final:
+	@echo "Generando informe_final.pdf..."
+	pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
+	pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
+
+presentacion_final:
+	@echo "Generando presentacion_final.pdf..."
+	pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
+	pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
+
 avance: analisis benchmark sensibilidad informe presentacion
+
+final: evaluacion escalabilidad speedup informe_final presentacion_final
 
 
 #cambiar la ruta de python para que funcione general

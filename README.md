@@ -1,46 +1,59 @@
-# Sistema_de_recomendacion_de_pel-culas
-Se muestra un sistema de recomendación de contenido (películas en este caso) mediante el uso de los tags y los ratings que los usuarios le han dado a una película que han visto; con el fin de recomendar contenido similar. También se realiza un corte para no recomendar siempre las mismas 'n' películas
+# Sistema de recomendación de películas (feature hashing + Hamming)
 
-## Avance del proyecto
+Sistema de recomendación de contenido basado en los tags y ratings de MovieLens 32M. Cada película se codifica como un vector binario de $2^{16}$ bits con feature hashing (MurmurHash3) y el perfil del usuario se compara por distancia de Hamming. El muestreo probabilista sobre el top-30 aporta diversidad; los hiperparámetros fueron sintonizados empíricamente.
 
-Esta entrega cubre sólo las actividades de avance de la propuesta inicial:
+**Entregables finales:** `informe_final.pdf` (10 páginas) y `presentacion_final.pdf`. Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
 
-1. Análisis descriptivo de MovieLens 32M y extracción/limpieza de etiquetas (`analisis_datos.py`).
-2. Pipeline de HashingVectorizer ($2^{16}$) sobre tags y cuantización binaria (`etl_rust/`).
-3. Evaluación preliminar de colisiones y benchmarking de RAM (`benchmark_colisiones.py`).
+## Arquitectura
 
-El informe es `informe_avance.pdf` y la presentación `presentacion_avance.pdf`. Las tablas y figuras usadas por ambos se generan automáticamente en `resultados_avance/`.
+```
+CSV (MovieLens) → ETL Rust → artifacts/ → motor C++/OpenMP → serve.py → recomendación
+```
+
+- `etl_rust/`: normaliza tags, hashea a bits, precalcula popcounts y escribe los artefactos.
+- `engine_cpp/hamming_engine.cpp`: ponderación $w(r)$ sintonizada, perfil binario, Hamming paralelo con top-30 por hilo, softmax a temperatura $T=5\cdot10^{-4}$ y muestreo sin reemplazo.
+- `engine_cpp/hamming_engine_naive.cpp`: versión de referencia (sin optimizaciones) para medir speedup.
+- `serve.py`: orquestador con `np.memmap` e interfaz interactiva.
 
 ## Datos
 
-Descargar MovieLens 32M desde <https://files.grouplens.org/datasets/movielens/ml-32m.zip> y dejar los CSV en `ml-32m/` (movies.csv, tags.csv, ratings.csv), tal como los lee el ETL en Rust. También se acepta el layout anidado `ml-32m/ml-32m/` del zip original. El directorio está ignorado por Git.
+Descargar MovieLens 32M desde <https://files.grouplens.org/datasets/movielens/ml-32m.zip> y dejar `movies.csv`, `tags.csv` y `ratings.csv` en `ml-32m/` (también se acepta el layout anidado del zip). El directorio está ignorado por Git.
 
-## Ejecución de experimentos
+Para probar sin descargar el dataset completo: `datos_prueba/` contiene 150 películas, 490 tags y 500 calificaciones de 20 usuarios (ver `make run_test`).
+
+## Ejecución
 
 Desde la raíz del proyecto:
 
 ```bash
-make analisis     # estadísticas y limpieza de tags
-make benchmark    # colisiones y memoria
-make sensibilidad # justificación del valor de d
-make build        # compila el motor y regenera los artefactos (incluye movie_popcounts.bin)
-make velocidad    # latencia del motor (usa los artefactos ya generados)
-make informe      # regenera informe_avance.pdf
-make presentacion # regenera presentacion_avance.pdf
+make build          # compila libhamming.so y ejecuta el ETL
+make run            # recomendador interactivo (ingresar un userId)
+make run_test       # ídem sobre datos_prueba/ con artifacts_prueba/
+make sintonizar     # barrido de hiperparámetros → resultados_final/
+make evaluacion     # calidad, diversidad y ablaciones → resultados_final/
+make escalabilidad  # latencia vs. catálogo, historial e hilos
+make speedup        # comparación contra el motor de referencia
+make informe_final presentacion_final   # regenera los PDF finales
 ```
 
-Opcionalmente, `make avance` ejecuta todos los pasos. Los scripts requieren Python 3 con numpy, pandas, matplotlib y scipy. Las calificaciones se procesan por bloques para no cargar los 32 millones de filas en memoria.
+Experimentos del avance: `make analisis`, `make benchmark`, `make sensibilidad`, `make velocidad`, `make informe`, `make presentacion`. `make avance` ejecuta todos los del avance; `make final` ejecuta los de la entrega final.
 
-## Resultados del avance
+Requisitos: Python 3 con numpy, pandas, matplotlib y scipy; Rust (cargo); g++ con OpenMP; pdflatex para los PDF.
 
-- 32 000 204 calificaciones, 2 000 066 aplicaciones de etiquetas y 131 620 etiquetas distintas normalizadas.
-- Con $d=2^{16}$: ocupación 86.5173% observada vs. 86.5794% teórica; pérdida media por colisión en vectores de película: 0.019%. La sensibilidad medida para $d=2^{18}\dots2^{13}$ está en `resultados_avance/tabla_sensibilidad`.
-- Memoria: 684.26 MiB para los códigos binarios frente a 19.79 MiB del enfoque con vocabulario explícito. El costo del hashing es independiente del tamaño del vocabulario y los vectores se consultan con `np.memmap`. La temperatura se reescaló a $2\cdot10^{-4}$ para mantener $d\,T$ constante.
+## Resultados principales
+
+- 32 000 204 calificaciones, 131 620 tags normalizados, 51 323 películas con tags.
+- $d=2^{16}$: ocupación 86.52% (teórica 86.58%), pérdida media por colisión 0.019% por película.
+- Memoria: 684.26 MiB de códigos binarios vs. 19.79 MiB con vocabulario explícito; el costo del hashing es independiente de $V$ y los vectores se consultan con `np.memmap`.
+- Calidad (split temporal, 117 usuarios), configuración sintonizada: P@20 3.12% vs. 0.17% aleatorio; el baseline popular alcanza 6.67% (sesgo de popularidad). Validación en muestra independiente: P@20 2.46% → 3.17%, nDCG 2.92% → 4.86%.
+- Desempeño: ~30 ms mediana en el catálogo completo; 3.33× de aceleración sobre la versión de referencia con el mismo top-20.
+
+La discusión crítica de estas compensaciones está en `informe_final.pdf`.
 
 ## Estructura
 
-- `avance_utils.py`: normalización de tags compartida y escritura de tablas/figuras.
-- `analisis_datos.py`, `benchmark_colisiones.py`, `sensibilidad_d.py` y `benchmark_velocidad.py`: experimentos y microbenchmark.
-- `resultados_avance/`: tablas (CSV/Markdown/LaTeX) y figuras generadas.
-- `etl_rust/`: ETL en Rust con MurmurHash3, empaquetado binario y `movie_popcounts.bin` precalculado.
-- `engine_cpp/` y `serve.py`: motor y orquestador de la arquitectura general (entrega final). El motor usa una máscara plana de películas vistas, salta películas sin tags y mantiene un top-30 acotado por hilo.
+- `avance_utils.py`: normalización compartida y generación de tablas/figuras.
+- `analisis_datos.py`, `benchmark_colisiones.py`, `sensibilidad_d.py`, `benchmark_velocidad.py`: experimentos del avance.
+- `evaluacion_final.py`, `benchmark_escalabilidad.py`, `generar_tabla_temperatura.py`: experimentos finales.
+- `resultados_avance/`, `resultados_final/`: tablas (CSV/Markdown/LaTeX) y figuras generadas.
+- Repositorio: <https://github.com/Falling-Bridge/Sistema_de_recomendacion_de_peliculas>
