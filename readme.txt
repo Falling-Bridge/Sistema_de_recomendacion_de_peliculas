@@ -49,7 +49,7 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
   En el prompt se ingresa un userId, por ejemplo:
 
       Ingresa el userId a recomendar (o 'salir'): 11958
-      #01 | Seven (a.k.a. Se7en) (1995) | Prob: 5.31% | Hamming: 76
+      #01 | Fight Club (1999) | Prob: 12.25% | Hamming: 6532
       ...
 
   Escribir 'salir', 'exit' o 'q' para terminar.
@@ -78,7 +78,7 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
   Ejemplo de sesion (userId 9085):
 
       Ingresa el userId a recomendar (o 'salir'): 9085
-      #01 | Watchmen (2009) | Prob: 5.31% | Hamming: 76
+      #01 | Shining, The (1980) | Prob: 4.11% | Hamming: 69
       ...
 
   Otros userIds presentes: 15875, 39321, 43703, 75772.

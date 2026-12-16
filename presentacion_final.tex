@@ -127,10 +127,14 @@
       \begin{itemize}
         \item Reemplazar el vocabulario por un código binario de \alert{tamaño fijo} por película.
         \item Similitud por distancia de Hamming; sin diccionario y sin reentrenamiento.
-        \item Alternativas: filtrado colaborativo (matriz completa) y dos etapas con \emph{embeddings} + ANN (más piezas y más costo).
+        \item Frente al filtrado colaborativo (matriz completa) y las alternativas en dos etapas.
       \end{itemize}
     \end{column}
   \end{columns}
+  \vspace{0.12cm}
+  \begin{center}
+    \colorbox{soft}{\parbox{0.94\textwidth}{\footnotesize\textbf{Solución existente.} Recuperación en dos etapas (Covington et al., 2016): un generador rápido de candidatos con \emph{embeddings} y vecinos aproximados (ANN), seguido de un ranking fino. Resuelve la escala, pero exige entrenamiento, índice ANN y servicio de inferencia.}}
+  \end{center}
   \vfill
   {\tiny\color{muted}Hashing (Indyk \& Motwani, 1998; Weinberger et al., 2009); filtrado colaborativo (Sarwar et al., 2001); recuperación en dos etapas (Covington et al., 2016).}
 \end{frame}

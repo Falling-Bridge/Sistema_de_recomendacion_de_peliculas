@@ -148,7 +148,14 @@ estimada sólo con la partición de entrenamiento. Con $\lambda=0.02$ (fila ``H�
 
 \input{resultados_final/tabla_popularidad}
 
-La ablación del recorte mostró que descartar los diez candidatos más cercanos reducía la precisión sin aumentar la cobertura en este protocolo: al muestrear 20 de 30 candidatos en lugar de los 20 fijos del segmento recortado, el sistema explora más y obtiene mejor nDCG y cobertura. Por eso la configuración final conserva el top-30 completo y delega la diversidad al muestreo probabilista y a la temperatura.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{precision_vs_diversidad}
+\caption{Compensación entre precisión y diversidad intra-lista: el híbrido con popularidad gana precisión, mientras las variantes de contenido puro y el baseline aleatorio ocupan la zona de mayor diversidad y menor precisión.}
+\label{fig:precision_diversidad}
+\end{figure}
+
+La Figura~\ref{fig:precision_diversidad} resume la compensación central del sistema: mejorar la precisión mediante el término de popularidad concentra las recomendaciones, mientras que el contenido puro y el baseline aleatorio exploran más a costa de precisión. La ablación del recorte mostró que descartar los diez candidatos más cercanos reducía la precisión sin aumentar la cobertura en este protocolo: al muestrear 20 de 30 candidatos en lugar de los 20 fijos del segmento recortado, el sistema explora más y obtiene mejor nDCG y cobertura. Por eso la configuración final conserva el top-30 completo y delega la diversidad al muestreo probabilista y a la temperatura.
 
 \input{resultados_final/tabla_temperatura}
 
@@ -162,6 +169,15 @@ La ablación de $w(r)$ muestra una diferencia pequeña entre las dos ponderacion
 \input{resultados_final/tabla_escalabilidad}
 
 La latencia crece de forma aproximadamente lineal con el número de películas, como corresponde a una búsqueda exhaustiva: cada película con tags aporta 1024 operaciones de XOR y \texttt{popcount}. Incluso así, el catálogo completo se recorre en decenas de milisegundos. El tamaño del historial afecta menos que el del catálogo, porque la acumulación de preferencias recorre sólo las películas vistas y su costo es órdenes de magnitud menor que el escaneo de los 51\,323 vectores con tags.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{latencia_vs_peliculas}
+\caption{Latencia mediana del escaneo al crecer el tamaño del catálogo; la tendencia es aproximadamente lineal, como corresponde a una búsqueda exhaustiva.}
+\label{fig:latencia_peliculas}
+\end{figure}
+
+La Figura~\ref{fig:latencia_peliculas} muestra esa dependencia lineal con el catálogo, con la variación local atribuible al ruido de medición y al estado de la caché.
 
 \input{resultados_final/tabla_hilos}
 
