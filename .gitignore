@@ -38,6 +38,9 @@ nul
 # Artefactos generados del conjunto de prueba
 artifacts_prueba/
 
+# Verificación local de mejoras (no forma parte de la entrega)
+verificacion_mejoras/
+
 # Auxiliares de LaTeX
 *.aux
 *.log

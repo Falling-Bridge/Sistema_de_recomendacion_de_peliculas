@@ -36,6 +36,7 @@ guardar_figura = avance_utils.guardar_figura
 NUM_BITS = 2**16
 NUM_WORDS = NUM_BITS // 64
 TEMPERATURE = 0.0005
+POPULARITY_WEIGHT = 0.02  # lambda de score = Sim_H + lambda*popnorm (validado)
 TOP_K = 30
 SLICE_START = 0
 N_USUARIOS = int(os.environ.get("N_USUARIOS", "120"))
@@ -98,6 +99,33 @@ def softmax_con_temperatura(dists, temperatura):
     logits -= logits.max()
     e = np.exp(logits)
     return e / e.sum()
+
+
+def softmax_scores(scores, temperatura):
+    """Softmax sobre puntuaciones arbitrarias (p. ej. Sim_H + lambda*popnorm)."""
+    logits = scores / temperatura
+    logits -= logits.max()
+    e = np.exp(logits)
+    return e / e.sum()
+
+
+def normalizar_popularidad(popularidad, num_movies):
+    """Vector float32 con log1p(pop)/log1p(max) a partir de {índice: conteo}."""
+    pop = np.zeros(num_movies, dtype=np.float64)
+    for m, c in popularidad.items():
+        pop[int(m)] = c
+    maximo = float(pop.max()) if pop.size else 0.0
+    if maximo <= 0.0:
+        return np.zeros(num_movies, dtype=np.float32)
+    return np.ascontiguousarray(np.log1p(pop) / np.log1p(maximo), dtype=np.float32)
+
+
+def candidatos_hibridos(dist, vistas, popcounts, popnorm, lam=POPULARITY_WEIGHT):
+    """Top-30 por score = Sim_H + lam*popnorm, excluyendo vistas y sin tags."""
+    score = 1.0 - dist.astype(np.float64) / NUM_BITS + lam * popnorm
+    score[vistas | (popcounts == 0)] = -np.inf
+    cand = np.argpartition(-score, TOP_K)[:TOP_K]
+    return cand[np.argsort(-score[cand], kind="stable")], score
 
 
 def muestrear(cand, probs, rng):
@@ -219,11 +247,13 @@ def muestrear_usuarios(ratings_path, id_a_idx, n=N_USUARIOS):
     return usuarios, popularidad
 
 
-def validar_contra_motor(motor, movie_vectors, popcounts, num_movies, usuarios, n=5):
-    """Todo resultado del motor debe estar en el top-30 de la referencia."""
+def validar_contra_motor(motor, movie_vectors, popcounts, num_movies, usuarios,
+                         popularidad, n=5):
+    """Todo resultado del motor (híbrido) debe estar en el top-30 de la referencia."""
     import ctypes
     import serve
 
+    popnorm = normalizar_popularidad(popularidad, num_movies)
     chequeados = 0
     for uid in list(usuarios)[:n]:
         train_i, train_r, _, _, _ = usuarios[uid]
@@ -235,19 +265,23 @@ def validar_contra_motor(motor, movie_vectors, popcounts, num_movies, usuarios, 
         motor.recommend_for_user(
             movie_vectors.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
             popcounts.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+            popnorm.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             num_movies,
             wi.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
             wr.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-            len(wi), ctypes.c_float(TEMPERATURE), ctypes.c_uint32(12345),
+            len(wi), ctypes.c_float(TEMPERATURE),
+            ctypes.c_float(POPULARITY_WEIGHT), ctypes.c_uint32(12345),
             out_i.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
             out_d.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
             out_p.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         )
         perfil, vistas = construir_perfil(train_i, train_r, movie_vectors, num_movies)
-        cand = candidatos(distancias(movie_vectors, perfil), vistas, popcounts)
-        assert set(out_i.tolist()) <= set(cand.tolist()), "motor fuera del top-30"
+        dist = distancias(movie_vectors, perfil)
+        cand, _ = candidatos_hibridos(dist, vistas, popcounts, popnorm)
+        assert set(out_i.tolist()) <= set(cand.tolist()), "motor fuera del top-30 híbrido"
         chequeados += 1
-    print(f"Validación motor C++ vs referencia: {chequeados} usuarios, top-20 ⊂ top-30 OK")
+    print(f"Validación motor C++ vs referencia híbrida: {chequeados} usuarios, "
+          "top-20 ⊂ top-30 OK")
 
 
 # ---------------------------------------------------------------------------
@@ -261,11 +295,15 @@ def main():
     pool = int(np.count_nonzero(popcounts))
     print(f"   {len(usuarios)} usuarios | {num_movies:,} películas | {pool:,} con tags")
 
+    popnorm = normalizar_popularidad(popularidad, num_movies)
+
     print("2. Validando la referencia contra el motor C++...")
-    validar_contra_motor(__import__("serve").lib, movie_vectors, popcounts, num_movies, usuarios)
+    validar_contra_motor(__import__("serve").lib, movie_vectors, popcounts,
+                         num_movies, usuarios, popularidad)
 
     config_names = [
         "Sistema sintonizado (w no lineal + top-30 + T=0.0005)",
+        "Híbrido contenido+popularidad (λ=0.02)",
         "Top-20 determinista (sin muestreo)",
         "w lineal (r-3)",
         "w constante (1)",
@@ -278,6 +316,7 @@ def main():
                                    "novedad", "diversidad")} for name in config_names}
     cobertura = {name: set() for name in config_names}
     rng = np.random.default_rng(SEED + 1)
+    rng_hib = np.random.default_rng(SEED + 2026)  # flujo propio: no altera el resto
     populares = np.array(sorted(popularidad, key=popularidad.get, reverse=True))
     pool_idx = np.flatnonzero(popcounts > 0)
 
@@ -304,21 +343,28 @@ def main():
         slice30 = cand[SLICE_START:TOP_K]
         s_default = softmax_con_temperatura(dists["no_lineal"][slice30], TEMPERATURE)
         add(config_names[0], muestrear(slice30, s_default, rng))
-        add(config_names[1], muestrear(cand[:20], softmax_con_temperatura(
+
+        cand_hib, score_hib = candidatos_hibridos(
+            dists["no_lineal"], perfiles["no_lineal"][1], popcounts, popnorm
+        )
+        s_hib = softmax_scores(score_hib[cand_hib], TEMPERATURE)
+        add(config_names[1], muestrear(cand_hib, s_hib, rng_hib))
+
+        add(config_names[2], muestrear(cand[:20], softmax_con_temperatura(
             dists["no_lineal"][cand[:20]], TEMPERATURE), rng))
 
-        for name, key in ((config_names[2], "lineal"), (config_names[3], "constante")):
+        for name, key in ((config_names[3], "lineal"), (config_names[4], "constante")):
             c = cands[key][SLICE_START:TOP_K]
             s = softmax_con_temperatura(dists[key][c], TEMPERATURE)
             add(name, muestrear(c, s, rng))
 
-        for name, temp in ((config_names[4], 5e-5), (config_names[5], 1e-3)):
+        for name, temp in ((config_names[5], 5e-5), (config_names[6], 1e-3)):
             s = softmax_con_temperatura(dists["no_lineal"][slice30], temp)
             add(name, muestrear(slice30, s, rng))
 
         pop_recs = [int(m) for m in populares if not vistos[m] and popcounts[m] > 0][:20]
-        add(config_names[6], pop_recs)
-        add(config_names[7], [int(m) for m in rng.choice(pool_idx, 20, replace=False)])
+        add(config_names[7], pop_recs)
+        add(config_names[8], [int(m) for m in rng.choice(pool_idx, 20, replace=False)])
 
         if n_user % 20 == 0:
             print(f"   {n_user}/{len(usuarios)} usuarios")
@@ -362,7 +408,8 @@ def main():
 
     # Figura: precisión vs diversidad
     fig, ax = plt.subplots(figsize=(7.2, 4.4))
-    colores = ["#b22222", "#2e8b57", "#1f77b4", "#9467bd", "#ff7f0e", "#8c564b", "#7f7f7f", "#bcbcbc"]
+    colores = ["#b22222", "#000000", "#2e8b57", "#1f77b4", "#9467bd",
+               "#ff7f0e", "#8c564b", "#7f7f7f", "#bcbcbc"]
     for (fila, color) in zip(resumen, colores):
         ax.scatter(fila[5], fila[1], s=90, color=color, zorder=3)
         ax.annotate(fila[0].split(" (")[0] if "(" in fila[0] else fila[0],

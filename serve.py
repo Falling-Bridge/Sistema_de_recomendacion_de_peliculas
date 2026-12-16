@@ -7,6 +7,7 @@ import numpy as np
 NUM_BITS = 2**16
 NUM_WORDS = NUM_BITS // 64
 TEMPERATURE = 0.0005  # Sintonizada: Sim_H = 1 - (D_H / 2^16); d*T = 32.768
+POPULARITY_WEIGHT = 0.02  # lambda en score = Sim_H + lambda * popnorm (validado)
 
 # 1. Cargar librería compilada de C++ (Linux/macOS o Windows).
 #    HAMMING_LIB permite al microbenchmark comparar dos versiones del motor.
@@ -19,11 +20,13 @@ def configurar_argtypes(biblioteca):
     biblioteca.recommend_for_user.argtypes = [
         ctypes.POINTER(ctypes.c_uint64),  # movie_vectors
         ctypes.POINTER(ctypes.c_uint16),  # movie_popcounts
+        ctypes.POINTER(ctypes.c_float),   # movie_popularity (NULL si no se usa)
         ctypes.c_size_t,                  # num_movies
         ctypes.POINTER(ctypes.c_uint32),  # watched_indices
         ctypes.POINTER(ctypes.c_float),   # watched_ratings
         ctypes.c_size_t,                  # num_watched
         ctypes.c_float,                   # temperature
+        ctypes.c_float,                   # popularity_weight
         ctypes.c_uint32,                  # seed
         ctypes.POINTER(ctypes.c_uint32),  # out_top20_indices
         ctypes.POINTER(ctypes.c_uint32),  # out_top20_dists
@@ -31,6 +34,25 @@ def configurar_argtypes(biblioteca):
     ]
     biblioteca.recommend_for_user.restype = None
     return biblioteca
+
+
+def normalizar_popularidad(user_ratings, num_movies):
+    """Popularidad por película normalizada a [0,1] con log1p, en float32.
+
+    Se calcula una vez al cargar los artefactos a partir de los historiales de
+    metadata.bin (todas las calificaciones) y se pasa al motor como vector
+    contiguo. popnorm = log1p(conteo) / log1p(max_conteo).
+    """
+    conteos = np.zeros(num_movies, dtype=np.float64)
+    for hist in user_ratings.values():
+        if len(hist):
+            np.add.at(conteos, hist["idx"].astype(np.int64), 1.0)
+    maximo = float(conteos.max()) if conteos.size else 0.0
+    if maximo <= 0.0:
+        return np.zeros(num_movies, dtype=np.float32)
+    return np.ascontiguousarray(
+        np.log1p(conteos) / np.log1p(maximo), dtype=np.float32
+    )
 
 
 lib = configurar_argtypes(ctypes.CDLL(os.path.abspath(lib_name)))
@@ -104,6 +126,7 @@ if __name__ == "__main__":
         mode="r",
         shape=(num_movies,),
     )
+    movie_popularity = normalizar_popularidad(user_ratings, num_movies)
     print(f"Sistema listo en {(time.perf_counter() - t_load) * 1000:.2f} ms ({num_movies} películas).")
 
     while True:
@@ -135,11 +158,13 @@ if __name__ == "__main__":
         lib.recommend_for_user(
             movie_vectors.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
             movie_popcounts.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+            movie_popularity.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             num_movies,
             watched_idx.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
             watched_rat.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             len(watched_idx),
             ctypes.c_float(TEMPERATURE),
+            ctypes.c_float(POPULARITY_WEIGHT),
             ctypes.c_uint32(seed),
             out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
             out_dists.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),

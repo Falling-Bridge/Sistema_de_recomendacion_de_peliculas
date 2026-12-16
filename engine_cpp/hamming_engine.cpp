@@ -14,6 +14,7 @@ constexpr size_t SLICE_START = 0;          // sintonizado: muestrear desde el to
 struct Candidate {
     uint32_t movie_idx;
     uint32_t hamming_dist;
+    double score;  // Sim_H + lambda * popularidad normalizada; mayor es mejor
 };
 
 struct RankedResult {
@@ -26,12 +27,12 @@ struct alignas(64) PackedBitVector {
     uint64_t words[NUM_WORDS] = {0};
 };
 
-// Orden "mejor primero": menor distancia y, en empate, menor índice.
+// Orden "mejor primero": mayor score y, en empate, menor índice.
 // std::priority_queue coloca en el tope el elemento mayor según este orden,
 // es decir, el peor candidato; ése es el que se descarta al superar TOP_K.
 struct MejorPrimero {
     bool operator()(const Candidate& a, const Candidate& b) const {
-        if (a.hamming_dist != b.hamming_dist) return a.hamming_dist < b.hamming_dist;
+        if (a.score != b.score) return a.score > b.score;
         return a.movie_idx < b.movie_idx;
     }
 };
@@ -39,7 +40,7 @@ struct MejorPrimero {
 using TopHeap = std::priority_queue<Candidate, std::vector<Candidate>, MejorPrimero>;
 
 inline bool es_mejor(const Candidate& a, const Candidate& b) {
-    if (a.hamming_dist != b.hamming_dist) return a.hamming_dist < b.hamming_dist;
+    if (a.score != b.score) return a.score > b.score;
     return a.movie_idx < b.movie_idx;
 }
 
@@ -115,12 +116,16 @@ PackedBitVector binarize_profile(const std::vector<float>& user_acc) {
 // 4. Búsqueda paralela por distancia de Hamming (excluyendo vistas y sin tags).
 //    movie_popcounts viene precalculado del ETL: permite saltar las películas
 //    sin tags antes del bucle y calcula una sola popcount por palabra.
+//    movie_popularity (opcional, NULL si no se usa) es la popularidad normalizada
+//    en [0,1]; popularity_weight es lambda en score = Sim_H + lambda*pop.
 std::vector<Candidate> find_hamming_candidates(
     const uint64_t* movie_vectors,
     const uint16_t* movie_popcounts,
+    const float* movie_popularity,
     size_t num_movies,
     const PackedBitVector& user_bin,
-    const std::vector<uint8_t>& watched
+    const std::vector<uint8_t>& watched,
+    float popularity_weight
 ) {
     TopHeap global;
     std::vector<TopHeap> locales;
@@ -138,7 +143,10 @@ std::vector<Candidate> find_hamming_candidates(
             for (size_t w = 0; w < NUM_WORDS; ++w) {
                 dist += __builtin_popcountll(user_bin.words[w] ^ m_vec[w]);
             }
-            ofrecer_candidato(local, {static_cast<uint32_t>(m), dist});
+            double sim = 1.0 - static_cast<double>(dist) / NUM_BITS;
+            double pop = (movie_popularity != nullptr) ? movie_popularity[m] : 0.0;
+            double score = sim + static_cast<double>(popularity_weight) * pop;
+            ofrecer_candidato(local, {static_cast<uint32_t>(m), dist, score});
         }
 
         #pragma omp critical
@@ -188,8 +196,7 @@ std::vector<double> compute_softmax_probs(
     double max_logit = -1e9;
 
     for (size_t i = 0; i < len; ++i) {
-        double sim_h = 1.0 - (static_cast<double>(slice[i].hamming_dist) / NUM_BITS);
-        logits[i] = sim_h / static_cast<double>(temperature);
+        logits[i] = slice[i].score / static_cast<double>(temperature);
         if (logits[i] > max_logit) max_logit = logits[i];
     }
 
@@ -250,11 +257,13 @@ extern "C" {
 void recommend_for_user(
     const uint64_t* movie_vectors,
     const uint16_t* movie_popcounts,
+    const float* movie_popularity,
     size_t num_movies,
     const uint32_t* watched_indices,
     const float* watched_ratings,
     size_t num_watched,
     float temperature,
+    float popularity_weight,
     uint32_t seed,
     uint32_t* out_top20_indices,
     uint32_t* out_top20_dists,
@@ -268,7 +277,8 @@ void recommend_for_user(
     );
     auto user_bin   = binarize_profile(user_acc);
     auto candidatos = find_hamming_candidates(
-        movie_vectors, movie_popcounts, num_movies, user_bin, watched
+        movie_vectors, movie_popcounts, movie_popularity,
+        num_movies, user_bin, watched, popularity_weight
     );
     auto slice      = select_candidate_slice(candidatos);
 

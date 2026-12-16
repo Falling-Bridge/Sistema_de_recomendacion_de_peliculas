@@ -24,6 +24,7 @@ constexpr size_t SLICE_START = 0;
 struct Candidate {
     uint32_t movie_idx;
     uint32_t hamming_dist;
+    double score;
 };
 
 inline float weight_rating(float r) {
@@ -37,11 +38,13 @@ extern "C" {
 void recommend_for_user(
     const uint64_t* movie_vectors,
     const uint16_t* /*movie_popcounts*/,
+    const float* movie_popularity,
     size_t num_movies,
     const uint32_t* watched_indices,
     const float* watched_ratings,
     size_t num_watched,
     float temperature,
+    float popularity_weight,
     uint32_t seed,
     uint32_t* out_top20_indices,
     uint32_t* out_top20_dists,
@@ -82,10 +85,13 @@ void recommend_for_user(
         uint32_t dist = 0;
         for (size_t w = 0; w < NUM_WORDS; ++w)
             dist += __builtin_popcountll(user_bin[w] ^ vec[w]);
-        all.push_back({static_cast<uint32_t>(m), dist});
+        double sim = 1.0 - static_cast<double>(dist) / NUM_BITS;
+        double pop = (movie_popularity != nullptr) ? movie_popularity[m] : 0.0;
+        double score = sim + static_cast<double>(popularity_weight) * pop;
+        all.push_back({static_cast<uint32_t>(m), dist, score});
     }
     std::sort(all.begin(), all.end(), [](const Candidate& a, const Candidate& b) {
-        if (a.hamming_dist != b.hamming_dist) return a.hamming_dist < b.hamming_dist;
+        if (a.score != b.score) return a.score > b.score;
         return a.movie_idx < b.movie_idx;
     });
 
@@ -96,8 +102,7 @@ void recommend_for_user(
     std::vector<double> logits(slice.size());
     double max_logit = -1e9;
     for (size_t i = 0; i < slice.size(); ++i) {
-        double sim = 1.0 - static_cast<double>(slice[i].hamming_dist) / NUM_BITS;
-        logits[i] = sim / static_cast<double>(temperature);
+        logits[i] = slice[i].score / static_cast<double>(temperature);
         if (logits[i] > max_logit) max_logit = logits[i];
     }
     std::vector<double> probs(slice.size());

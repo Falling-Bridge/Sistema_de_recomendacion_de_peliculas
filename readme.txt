@@ -96,6 +96,7 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
   make speedup         # comparacion contra el motor de referencia naive
   make sintonizar      # barrido de slice, temperatura y exponentes de w(r)
   make mejoras         # LSH, Count-Min, bandits, HyperLogLog y cotas (curso)
+  make popularidad     # barrido y validacion de lambda (popularidad en ranking)
   make informe_final   # genera informe_final.pdf
   make presentacion_final  # genera presentacion_final.pdf
   make avance          # todos los experimentos del avance
@@ -117,10 +118,13 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
   artifacts/movie_popcounts.bin    bits encendidos por pelicula (u16)
   artifacts/metadata.bin           indices, titulos e historiales (bincode)
 
-  Hiperparametros sintonizados (ver make sintonizar):
+  Hiperparametros sintonizados (ver make sintonizar y make popularidad):
     T = 5e-4 (d*T = 32.768), slice_start = 0 (top-30 completo),
-    w(r) = (r-3)^1.8 / -(3-r)^2.5.
+    w(r) = (r-3)^1.8 / -(3-r)^2.5, lambda = 0.02 para el termino de
+    popularidad: score(m) = Sim_H(m) + lambda * log1p(pop_m)/log1p(max_pop).
   La configuracion inicial con recorte [10,30] no mejoro cobertura en el
   barrido, por lo que se descarto; la diversidad proviene del muestreo
-  estocastico sobre 30 candidatos.
+  estocastico sobre 30 candidatos. El termino de popularidad se valido en
+  muestra independiente (P@20 3.54 -> 7.04 %, nDCG 5.17 -> 9.89 %, frente a
+  6.67 % / 8.65 % del baseline popular).
 ================================================================================

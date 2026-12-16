@@ -64,11 +64,13 @@ def ejecutar(biblioteca, vectores, popcounts, num_movies, history):
     biblioteca.recommend_for_user(
         vectores.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
         popcounts.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+        None,
         num_movies,
         watched_idx.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
         watched_rat.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         len(watched_idx),
         ctypes.c_float(serve.TEMPERATURE),
+        ctypes.c_float(0.0),
         ctypes.c_uint32(args.seed),
         out_idx.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
         out_dist.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
