@@ -240,6 +240,38 @@ Los materiales del curso y los papers de la propuesta inicial sugieren cinco ext
 
 \textbf{Papers de la propuesta.} Weinberger et al. (2009) da la base teórica del feature hashing que implementamos; Luo et al. (2025) sitúa nuestro esquema dentro de la recuperación en espacios de hashing y sugiere variantes aprendidas; Durao \& Dolog (2012) respalda el uso de tags como señal de contenido. Finalmente, Li et al. (2010) --enfoque contextual bandit para recomendación personalizada-- aporta el marco principled para exploración/explotación: sustituir el muestreo heurístico por Thompson sampling o UCB permitiría decidir cuándo arriesgar una recomendación novedosa, atacando la burbuja de filtro con garantías teóricas en lugar de una temperatura fija.
 
+\section{Mejoras derivadas del curso: implementación y evaluación}
+
+Además del análisis conceptual de la sección anterior, se implementaron y midieron tres de las técnicas propuestas, de modo que el trabajo futuro deje de ser sólo una hipótesis.
+
+\textbf{LSH por bandas.} Se construyó un índice invertido sobre los 8\,192 bytes por película particionados en bandas de 16 bits: cada película se registra en los buckets de las bandas donde tiene bits encendidos, y una consulta recupera la unión de los buckets que coinciden con el perfil antes de verificar con Hamming exacto. El experimento mide el recall del top-30 exacto y la reducción de latencia al variar el número de bandas consultadas. La latencia ``exacta'' de la tabla corresponde a la implementación de referencia en Python (1\,473 ms), no al motor C++ (decenas de ms): el speedup reportado es contra esa referencia. Con $b=512$ se recupera 64.5\% del vecindario exacto con 22.8$\times$ menos tiempo que el escaneo en Python, pero el recall aún es insuficiente para reemplazar al motor C++ sin una estrategia de verificación adicional.
+
+\input{resultados_final/tabla_lsh}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{lsh_recall_latencia}
+\caption{Compensación entre recuperación del vecindario exacto y latencia al variar el número de bandas LSH.}
+\end{figure}
+
+\textbf{Popularidad con Count-Min y políticas de bandit.} Se estimó la popularidad de cada película en streaming con un Count-Min Sketch y se compararon tres políticas de muestreo sobre el top-30: la softmax con temperatura del sistema, Thompson sampling y UCB1. Esto evalúa directamente dos de las limitaciones detectadas: el sesgo hacia películas populares y el uso de una temperatura fija para explorar.
+
+\input{resultados_final/tabla_countmin}
+
+\input{resultados_final/tabla_bandit}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{bandit_comparacion}
+\caption{Comparación de políticas de muestreo sobre el segmento de candidatos.}
+\end{figure}
+
+\textbf{Monitoreo con HyperLogLog y cotas de confianza.} Se estimaron cardinalidades del dataset con 1024 registros de 6 bits y se calculó el error relativo frente a los conteos exactos. Complementariamente se derivaron intervalos de confianza de Hoeffding para las métricas por usuario y una cota de Chernoff para la ocupación del espacio de hashing.
+
+\input{resultados_final/tabla_hll}
+
+\input{resultados_final/tabla_intervalos}
+
 \section{Conclusiones y trabajo futuro}
 
 Se implementó y evaluó un sistema completo de recomendación basado en feature hashing y distancia de Hamming, con ETL en Rust, motor C++/OpenMP y orquestador Python. La representación respeta la teoría de colisiones, el impacto de éstas dentro de cada película es despreciable, la latencia es interactiva para el catálogo completo y las decisiones de diseño --$d=2^{16}$, $w(r)$ no lineal con $\beta=2.5$, top-30 sin recorte y $T=5\cdot10^{-4}$-- quedan justificadas con experimentos reproducibles y validadas en una muestra independiente.

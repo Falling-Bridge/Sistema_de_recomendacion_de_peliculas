@@ -11,7 +11,7 @@ else
     CXXFLAGS := -O3 -march=native -fopenmp -shared -fPIC
 endif
 
-.PHONY: build run clean analisis benchmark sensibilidad velocidad evaluacion escalabilidad speedup sintonizar informe presentacion informe_final presentacion_final avance final build_test
+.PHONY: build run clean analisis benchmark sensibilidad velocidad evaluacion escalabilidad speedup sintonizar mejoras informe presentacion informe_final presentacion_final avance final build_test
 
 build:
 	@echo "Compilando C++ y ejecutando ETL en Rust..."
@@ -67,6 +67,12 @@ speedup:
 sintonizar:
 	@echo "Sintonizando hiperparámetros..."
 	$(PYTHON3) sintonizar.py
+
+mejoras:
+	@echo "Evaluando mejoras derivadas del curso..."
+	$(PYTHON3) mejoras_hll_ci.py
+	$(PYTHON3) mejoras_lsh.py
+	$(PYTHON3) mejoras_popularidad_bandit.py
 
 informe:
 	@echo "Generando informe_avance.pdf..."

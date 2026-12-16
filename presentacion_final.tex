@@ -177,6 +177,21 @@ Las optimizaciones (máscara plana de vistas, salto de películas sin tags, top-
 \end{itemize}
 \end{frame}
 
+\begin{frame}{Mejoras del curso: resultados}
+\begin{columns}
+\begin{column}{0.48\textwidth}
+\textbf{LSH por bandas}: genera candidatos sin escanear las 87k películas; se mide recall del top-30 y speedup.
+\input{resultados_final/tabla_lsh}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Count-Min + bandits}: popularidad en streaming y muestreo Thompson/UCB frente a softmax.
+\input{resultados_final/tabla_bandit}
+\end{column}
+\end{columns}
+\vfill
+\textbf{HyperLogLog y cotas}: cardinalidades con $\sim$640 B e intervalos de Hoeffding/Chernoff para las métricas.
+\end{frame}
+
 \begin{frame}{Discusión crítica}
 \begin{columns}
 \begin{column}{0.47\textwidth}

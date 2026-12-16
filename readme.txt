@@ -95,6 +95,7 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
   make escalabilidad   # latencia vs. catalogo, historial e hilos
   make speedup         # comparacion contra el motor de referencia naive
   make sintonizar      # barrido de slice, temperatura y exponentes de w(r)
+  make mejoras         # LSH, Count-Min, bandits, HyperLogLog y cotas (curso)
   make informe_final   # genera informe_final.pdf
   make presentacion_final  # genera presentacion_final.pdf
   make avance          # todos los experimentos del avance

@@ -2,7 +2,7 @@
 
 Sistema de recomendación de contenido basado en los tags y ratings de MovieLens 32M. Cada película se codifica como un vector binario de $2^{16}$ bits con feature hashing (MurmurHash3) y el perfil del usuario se compara por distancia de Hamming. El muestreo probabilista sobre el top-30 aporta diversidad; los hiperparámetros fueron sintonizados empíricamente.
 
-**Entregables finales:** `informe_final.pdf` (10 páginas) y `presentacion_final.pdf`. Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
+**Entregables finales:** `informe_final.pdf` (15 páginas) y `presentacion_final.pdf`. Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
 
 ## Arquitectura
 
@@ -30,6 +30,7 @@ make build          # compila libhamming.so y ejecuta el ETL
 make run            # recomendador interactivo (ingresar un userId)
 make run_test       # ídem sobre datos_prueba/ con artifacts_prueba/
 make sintonizar     # barrido de hiperparámetros → resultados_final/
+make mejoras        # LSH, Count-Min, bandits, HyperLogLog y cotas del curso
 make evaluacion     # calidad, diversidad y ablaciones → resultados_final/
 make escalabilidad  # latencia vs. catálogo, historial e hilos
 make speedup        # comparación contra el motor de referencia
