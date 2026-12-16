@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 
 RUTA_DATOS = Path("ml-32m")
 # El zip de MovieLens se extrae con un subdirectorio ml-32m/, pero el ETL en
-# Rust lee los CSV desde la raíz de esa carpeta. Se aceptan ambos layouts.
+# El ETL lee los CSV desde la raíz de esa carpeta. Se aceptan ambos layouts.
 if not (RUTA_DATOS / "movies.csv").exists() and (RUTA_DATOS / "ml-32m" / "movies.csv").exists():
     RUTA_DATOS = RUTA_DATOS / "ml-32m"
 
@@ -25,7 +25,7 @@ NUM_BITS = 2**16  # d, dimensión del espacio de Hamming del proyecto
 def normalizar_tag(tag: str) -> str:
     """Recorta, colapsa espacios internos y pasa a minúsculas.
 
-    Es la misma normalización que aplica el ETL en Rust antes de hashear;
+    Es la misma normalización que aplica el ETL en C++ antes de hashear;
     así el análisis descriptivo y los artefactos usan exactamente el mismo
     criterio de limpieza.
     """

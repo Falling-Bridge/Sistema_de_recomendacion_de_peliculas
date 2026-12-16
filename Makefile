@@ -4,19 +4,24 @@ CXX ?= g++
 
 ifeq ($(OS),Windows_NT)
     TARGET_LIB := libhamming.dll
+    ETL_BIN := etl.exe
     CXXFLAGS := -O3 -march=native -fopenmp -shared -static
-    export PATH := $(USERPROFILE)/.cargo/bin:$(PATH)
+    ETLFLAGS := -O3 -march=native -std=c++17
 else
     TARGET_LIB := libhamming.so
+    ETL_BIN := ./etl
     CXXFLAGS := -O3 -march=native -fopenmp -shared -fPIC
+    ETLFLAGS := -O3 -march=native -std=c++17
 endif
 
 .PHONY: build run clean analisis benchmark sensibilidad velocidad evaluacion escalabilidad speedup sintonizar mejoras popularidad informe presentacion informe_final presentacion_final avance final build_test
 
 build:
-	@echo "Compilando C++ y ejecutando ETL en Rust..."
+	@echo "Compilando motor C++ y ETL..."
 	$(CXX) $(CXXFLAGS) engine_cpp/hamming_engine.cpp -o $(TARGET_LIB)
-	cd etl_rust && cargo run --release
+	$(CXX) $(ETLFLAGS) engine_cpp/etl.cpp -o $(ETL_BIN)
+	@echo "Ejecutando ETL..."
+	$(ETL_BIN)
 
 run:
 	@echo "Ejecutando recomendador..."
@@ -24,7 +29,8 @@ run:
 
 build_test:
 	@echo "Generando artefactos del conjunto de datos de prueba..."
-	cd etl_rust && cargo run --release -- ../datos_prueba ../artifacts_prueba
+	$(CXX) $(ETLFLAGS) engine_cpp/etl.cpp -o $(ETL_BIN)
+	$(ETL_BIN) datos_prueba artifacts_prueba
 
 run_test: build_test
 	@echo "Ejecutando recomendador sobre datos_prueba..."
@@ -32,7 +38,10 @@ run_test: build_test
 
 clean:
 	@echo "Limpiando compilados y artefactos..."
-	$(PYTHON) -c "import os, shutil; os.path.exists('$(TARGET_LIB)') and os.remove('$(TARGET_LIB)'); shutil.rmtree('artifacts', ignore_errors=True)"
+	$(PYTHON) -c "import os, shutil; \
+for p in ['$(TARGET_LIB)', 'etl', 'etl.exe']: \
+    os.path.exists(p) and os.remove(p); \
+shutil.rmtree('artifacts', ignore_errors=True)"
 
 # --- Avance ---
 analisis:

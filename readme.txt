@@ -9,7 +9,7 @@ El sistema recomienda peliculas similares al historial de un usuario usando
 tags convertidos en vectores binarios (feature hashing con MurmurHash3 sobre
 d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
 
-  1. ETL en Rust ......... etl_rust/src/main.rs
+  1. ETL en C++ .......... engine_cpp/etl.cpp
   2. Motor C++/OpenMP .... engine_cpp/hamming_engine.cpp  -> libhamming.so
   3. Orquestador Python .. serve.py
 
@@ -18,7 +18,7 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
 --------------------------------------------------------------------------------
 
   - Python 3 con numpy, pandas, matplotlib y scipy
-  - Rust (cargo) y compilador C++ con soporte OpenMP (g++)
+  - Compilador C++ con soporte OpenMP (g++)
   - pdflatex para regenerar los documentos PDF (opcional)
 
 --------------------------------------------------------------------------------
@@ -36,14 +36,15 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
 
   Desde la raiz del repositorio:
 
-      make build        # compila libhamming.so y ejecuta el ETL en Rust
+      make build        # compila el motor/ETL en C++ y genera artifacts/
       make run          # inicia el recomendador interactivo
 
   Equivalente manual:
 
       g++ -O3 -march=native -fopenmp -shared -fPIC \
           engine_cpp/hamming_engine.cpp -o libhamming.so
-      cd etl_rust && cargo run --release && cd ..
+      g++ -O3 -march=native -std=c++17 engine_cpp/etl.cpp -o etl
+      ./etl
       python3 serve.py
 
   En el prompt se ingresa un userId, por ejemplo:
@@ -67,9 +68,8 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
 
   El ETL acepta rutas por argumento:
 
-      cd etl_rust
-      cargo run --release -- ../datos_prueba ../artifacts_prueba
-      cd ..
+      g++ -O3 -march=native -std=c++17 engine_cpp/etl.cpp -o etl
+      ./etl datos_prueba artifacts_prueba
 
   Luego se sirve el recomendador apuntando a esos artefactos:
 

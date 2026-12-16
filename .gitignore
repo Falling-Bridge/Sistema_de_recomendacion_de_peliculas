@@ -17,11 +17,9 @@ ml-32m/
 *.lib
 *.a
 
-# Rust / Cargo (ignora toda la carpeta target y evita tener que listar cada .rlib/.rmeta/fingerprint)
-target/
-etl_rust/target/
-*.rlib
-*.rmeta
+# Binario del ETL compilado
+/etl
+/etl.exe
 
 # Python
 __pycache__/

@@ -7,10 +7,10 @@ Sistema de recomendación de contenido basado en los tags y ratings de MovieLens
 ## Arquitectura
 
 ```
-CSV (MovieLens) → ETL Rust → artifacts/ → motor C++/OpenMP → serve.py → recomendación
+CSV (MovieLens) → ETL C++ → artifacts/ → motor C++/OpenMP → serve.py → recomendación
 ```
 
-- `etl_rust/`: normaliza tags, hashea a bits, precalcula popcounts y escribe los artefactos.
+- `engine_cpp/etl.cpp`: normaliza tags, hashea a bits, precalcula popcounts y escribe los artefactos.
 - `engine_cpp/hamming_engine.cpp`: ponderación $w(r)$ sintonizada, perfil binario, Hamming paralelo con top-30 por hilo, score híbrido $\mathrm{Sim}_H + \lambda\,\mathrm{popnorm}$ con $\lambda=0.02$, softmax a temperatura $T=5\cdot10^{-4}$ y muestreo sin reemplazo.
 - `engine_cpp/hamming_engine_naive.cpp`: versión de referencia (sin optimizaciones) para medir speedup.
 - `serve.py`: orquestador con `np.memmap`, normalización de popularidad e interfaz interactiva.
@@ -40,7 +40,7 @@ make informe_final presentacion_final   # regenera los PDF finales
 
 Experimentos del avance: `make analisis`, `make benchmark`, `make sensibilidad`, `make velocidad`, `make informe`, `make presentacion`. `make avance` ejecuta todos los del avance; `make final` ejecuta los de la entrega final.
 
-Requisitos: Python 3 con numpy, pandas, matplotlib y scipy; Rust (cargo); g++ con OpenMP; pdflatex para los PDF.
+Requisitos: Python 3 con numpy, pandas, matplotlib y scipy; g++ con OpenMP; pdflatex para los PDF.
 
 ## Resultados principales
 

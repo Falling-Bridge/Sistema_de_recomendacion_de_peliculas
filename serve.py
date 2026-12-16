@@ -1,6 +1,6 @@
 """Recomendador interactivo de películas.
 
-Carga los artefactos generados por el ETL en Rust, llama al motor en C++ y
+Carga los artefactos generados por el ETL (C++), llama al motor en C++ y
 muestra el top-20 para el userId que se ingrese.
 """
 

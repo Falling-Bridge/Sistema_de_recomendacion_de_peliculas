@@ -3,7 +3,7 @@
 Uso:
     python3 benchmark_colisiones.py
 
-Replica exactamente la función de hash del ETL en Rust (MurmurHash3 x86_32,
+Replica exactamente la función de hash del ETL (MurmurHash3 x86_32,
 semilla 0, módulo 2^16) para medir colisiones sobre las etiquetas reales de
 MovieLens 32M, y compara el costo de memoria del vocabulario explícito contra
 el de los vectores binarios de 2^18 bits.
@@ -29,7 +29,7 @@ def _rotl32(x: int, r: int) -> int:
 
 
 def murmur3_32(datos: bytes, semilla: int = 0) -> int:
-    """MurmurHash3 x86_32, idéntico al crate `murmur3` usado en Rust."""
+    """MurmurHash3 x86_32, idéntico al usado por el ETL en engine_cpp/etl.cpp."""
     h = semilla & M_32
     bloques = len(datos) & ~0x3
 
