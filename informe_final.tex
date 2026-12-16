@@ -130,7 +130,7 @@ La consecuencia relevante no es la colisión global, sino su efecto por películ
 
 La Tabla~\ref{tab:sensibilidad} justifica $d=2^{16}$. Al bajar de $2^{18}$ a $2^{16}$ la memoria cae de 2737 a 684 MiB y la pérdida sólo sube de 0.004\% a 0.019\%, pero la densidad del perfil pasa de 4.18\% a 15.23\%. En $2^{14}$ la densidad alcanza 44.69\%, peligrosamente cerca del 50\% aleatorio: el perfil deja de discriminar.
 
-El hashing es desfavorable en memoria absoluta: 684.26 MiB frente a 19.79 MiB del enfoque explícito. Su ventaja es un costo $O(Md/8)$ predecible e independiente de $V$, sin diccionario que sincronizar y con similitud computable mediante operaciones de bits. En el servicio, \path{np.memmap} evita cargar los 684 MiB como memoria residente obligatoria, aunque un escaneo completo termina tocando todas las páginas mapeadas.
+El hashing es desfavorable en memoria absoluta: 684.26 MiB frente a 19.79 MiB del enfoque explícito. Su ventaja es un costo $O(Md/8)$ predecible e independiente de $V$, sin diccionario que sincronizar y con similitud computable mediante operaciones de bits. En el servicio, \path{np.memmap} evita cargar los 684 MiB como memoria residente obligatoria, aunque una consulta termina tocando las páginas de las 51\,323 películas con tags: unos 400 MiB de los 684 mapeados.
 
 \section{Evaluación II: calidad, diversidad y ablaciones}
 \label{sec:calidad}
@@ -161,7 +161,7 @@ La ablación de $w(r)$ muestra una diferencia pequeña entre las dos ponderacion
 
 \input{resultados_final/tabla_escalabilidad}
 
-La latencia crece de forma aproximadamente lineal con el número de películas, como corresponde a una búsqueda exhaustiva: cada película aporta 1024 operaciones de XOR y \texttt{popcount}. Incluso así, el catálogo completo se recorre en decenas de milisegundos. El tamaño del historial afecta menos que el del catálogo, porque la acumulación de preferencias recorre sólo las películas vistas y su costo es órdenes de magnitud menor que el escaneo de 87\,585 vectores.
+La latencia crece de forma aproximadamente lineal con el número de películas, como corresponde a una búsqueda exhaustiva: cada película con tags aporta 1024 operaciones de XOR y \texttt{popcount}. Incluso así, el catálogo completo se recorre en decenas de milisegundos. El tamaño del historial afecta menos que el del catálogo, porque la acumulación de preferencias recorre sólo las películas vistas y su costo es órdenes de magnitud menor que el escaneo de los 51\,323 vectores con tags.
 
 \input{resultados_final/tabla_hilos}
 
@@ -193,7 +193,7 @@ La búsqueda muestra que $s=0$ domina a las configuraciones con recorte en nDCG 
 
 Los resultados respaldan la viabilidad del enfoque, pero también exponen sus costos. El más visible es la precisión: el baseline popular supera al sistema de contenido puro por un factor de dos (6.67\% vs.\ 3.12\% de P@20) porque la partición temporal reserva interacciones recientes que se concentran en películas ya populares. El híbrido con término de popularidad cierra esa brecha --6.92\% de P@20 y 9.38\% de nDCG, por encima del baseline-- pero lo hace a costa de la cobertura (1.14\% a 0.28\%) y la novedad (12.01 a 9.01): combinar contenido y popularidad prioriza el acierto sobre el descubrimiento, y el sistema de contenido puro sigue siendo preferible cuando la diversidad es el objetivo.
 
-El segundo costo es la memoria: para este dataset, el hashing ocupa ~35 veces más que una representación dispersa con vocabulario explícito. La decisión no se justifica por ahorro de RAM, sino por predecibilidad y simplicidad operativa; el mapeo con \texttt{np.memmap} mitiga el impacto en el proceso de servicio, pero no lo elimina en un escaneo completo.
+El segundo costo es la memoria: para este dataset, el hashing ocupa ~35 veces más que una representación dispersa con vocabulario explícito. La decisión no se justifica por ahorro de RAM, sino por predecibilidad y simplicidad operativa; el mapeo con \texttt{np.memmap} mitiga el impacto en el proceso de servicio, pero no lo elimina cuando se recorren los códigos de las películas con tags.
 
 El tercero es la sensibilidad a $d$. Reducir la dimensión ahorra memoria, pero incrementa la densidad del perfil porque más etiquetas comparten cubo. Cuando la densidad se acerca al 50\%, el vector de usuario se parece a uno aleatorio y la distancia de Hamming deja de separar preferencias. $2^{16}$ es un punto de equilibrio empírico, no un óptimo universal: con otro dataset o otro vocabulario habría que repetir el análisis de sensibilidad.
 

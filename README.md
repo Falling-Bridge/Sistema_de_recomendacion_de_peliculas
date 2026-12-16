@@ -2,7 +2,7 @@
 
 Sistema de recomendación de contenido basado en los tags y ratings de MovieLens 32M. Cada película se codifica como un vector binario de $2^{16}$ bits con feature hashing (MurmurHash3) y el perfil del usuario se compara por distancia de Hamming. El muestreo probabilista sobre el top-30 aporta diversidad; los hiperparámetros fueron sintonizados empíricamente.
 
-**Entregables finales:** `informe_final.pdf` (10 páginas) y `presentacion_final.pdf` (13 láminas). Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
+**Entregables finales:** `informe_final.pdf` (10 páginas) y `presentacion_final.pdf` (14 láminas). Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
 
 ## Arquitectura
 

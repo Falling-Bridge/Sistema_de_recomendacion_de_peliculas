@@ -1,4 +1,4 @@
-\documentclass[spanish,aspectratio=169]{beamer}
+\documentclass[spanish,aspectratio=169,10pt]{beamer}
 \usepackage[spanish,es-nodecimaldot]{babel}
 \usepackage[utf8]{inputenc}
 \DeclareUnicodeCharacter{03BB}{\ensuremath{\lambda}}
@@ -6,200 +6,506 @@
 \usepackage{lmodern}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{array}
 \usepackage{amsmath}
 \usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
 
-\title{Sistema de recomendación escalable basado en feature hashing}
-\subtitle{Entrega final}
-\author{Máximo Beltrán, Lucas Morales}
+% ---------------------------------------------------------------------------
+% Identidad visual
+% ---------------------------------------------------------------------------
+\definecolor{ink}{HTML}{1B2A41}
+\definecolor{accent}{HTML}{0B6E99}
+\definecolor{accent2}{HTML}{C2531B}
+\definecolor{muted}{HTML}{5F6B73}
+\definecolor{soft}{HTML}{EAF2F6}
+
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=accent}
+\setbeamercolor{alerted text}{fg=accent2}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{footline}{fg=muted}
+\setbeamercolor{itemize item}{fg=accent}
+\setbeamercolor{itemize subitem}{fg=muted}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\raisebox{0.12ex}{\scriptsize$\blacktriangleright$}}
+\setbeamertemplate{itemize subitem}{\raisebox{0.12ex}{\tiny$\bullet$}}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{footline}{size=\tiny}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.20cm}%
+  {\usebeamerfont{frametitle}\insertframetitle\par}%
+  \if\relax\detokenize\expandafter{\insertframesubtitle}\relax\else
+    {\footnotesize\color{muted}\insertframesubtitle\par}%
+  \fi
+  \vspace*{0.02cm}%
+  {\color{accent!55}\rule{\textwidth}{0.6pt}}%
+}
+\setbeamertemplate{footline}{%
+  \hbox to\paperwidth{%
+    \hspace*{0.45cm}%
+    {\usebeamerfont{footline}\color{muted}\insertshorttitle}%
+    \hfill
+    {\usebeamerfont{footline}\color{muted}\insertframenumber\,/\,\inserttotalframenumber}%
+    \hspace*{0.45cm}%
+  }\vspace{2pt}%
+}
+\setlength{\parskip}{2pt}
+\graphicspath{{resultados_final/}{resultados_avance/}}
+\hypersetup{colorlinks=true,urlcolor=accent}
+
+\title[Del CSV al top-20]{Del CSV al top-20}
+\subtitle{Flujo de datos y resultados de un recomendador con \emph{feature hashing} · MovieLens 32M}
+\author{Máximo Beltrán \and Lucas Morales}
 \institute{Tópicos en Grandes Volúmenes de Datos}
 \date{Diciembre de 2026}
 
-\setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{footline}[frame number]
-\setlength{\parskip}{2pt}
-\graphicspath{{resultados_final/}{resultados_avance/}}
+% Estilos TikZ reutilizados
+\tikzset{
+  stage/.style={draw=accent!35, fill=soft, rounded corners=3pt, align=center,
+    inner sep=3.5pt, minimum height=1.85cm, text width=2.0cm, font=\scriptsize, text=ink},
+  paso/.style={draw=accent!35, fill=soft, rounded corners=3pt, align=center,
+    inner sep=4pt, minimum height=1.30cm, text width=4.0cm, font=\scriptsize, text=ink},
+  arr/.style={-{Latex[length=1.7mm,width=1.3mm]}, draw=muted, line width=0.7pt},
+  note/.style={font=\scriptsize, text=muted, align=center}
+}
+
+\newcommand{\salida}[1]{%
+  \begin{center}
+    \colorbox{soft}{\parbox{0.94\textwidth}{\footnotesize\textbf{Salida.} #1}}
+  \end{center}}
 
 \begin{document}
 
-\frame{\titlepage}
-
-\begin{frame}{El problema}{Recomendar contenido a escala}
-\begin{itemize}
-    \item MovieLens 32M: \alert{32\,000\,204} calificaciones, 200\,948 usuarios y 87\,585 películas; dispersión usuario--película del \alert{0.1886\%}.
-    \item Los catálogos crecen más rápido que la capacidad de mantener un índice exacto por película: el vocabulario de etiquetas cambia constantemente.
-    \item Un recomendador debe responder en milisegundos, sin reentrenar cuando aparece una etiqueta nueva y sin cargar toda la matriz en RAM.
-    \item \alert{Pregunta}: ¿podemos reemplazar el vocabulario explícito por una representación fija de tamaño predecible y seguir recomponiendo preferencias con calidad aceptable?
-\end{itemize}
-\vfill
-La salida es un top-$N$ de películas \emph{no vistas}, con películas similares y una puntuación probabilística de preferencia.
+% ---------------------------------------------------------------------------
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[accent!6] (current page.north west) rectangle ([yshift=-2.35cm]current page.north east);
+  \end{tikzpicture}
+  \vspace{0.55cm}
+  {\color{accent}\rule{1.6cm}{2.4pt}}\par
+  \vspace{0.30cm}
+  {\LARGE\bfseries\color{ink}\inserttitle\par}
+  \vspace{0.08cm}
+  {\normalsize\color{muted}\insertsubtitle\par}
+  \vfill
+  \begin{tikzpicture}[node distance=0.35cm]
+    \node[font=\scriptsize\bfseries, text=accent] (t1) {CSV};
+    \node[font=\scriptsize, text=muted, right=of t1] (t2) {$\rightarrow$ hashing};
+    \node[font=\scriptsize, text=muted, right=of t2] (t3) {$\rightarrow$ artefactos};
+    \node[font=\scriptsize, text=muted, right=of t3] (t4) {$\rightarrow$ motor};
+    \node[font=\scriptsize, text=muted, right=of t4] (t5) {$\rightarrow$ top-20};
+  \end{tikzpicture}\\[0.30cm]
+  {\small\color{ink}\insertauthor}\\[1pt]
+  {\small\color{ink}\insertinstitute\quad$\cdot$\quad\insertdate\par}
 \end{frame}
 
-\begin{frame}{Soluciones existentes y desafíos}
-\begin{columns}
-\begin{column}{0.48\textwidth}
-\textbf{Filtrado colaborativo} (Sarwar et al., WWW 2001)
-\begin{itemize}
-    \item Vecindario usuario--ítem sobre la matriz de calificaciones.
-    \item Problema: matriz 200k $\times$ 87k con 0.19\% de densidad y costo de reentrenamiento.
-\end{itemize}
-\textbf{Recuperación en dos etapas} (Covington et al., RecSys 2016)
-\begin{itemize}
-    \item Candidatos rápidos + ranking fino; escala bien pero exige embeddings e índice ANN.
-\end{itemize}
-\end{column}
-\begin{column}{0.48\textwidth}
-\textbf{Hashing y sketches} (Indyk \& Motwani, STOC 1998)
-\begin{itemize}
-    \item Comprime el espacio y permite similitud por distancia.
-    \item El \emph{feature hashing} elimina el diccionario: tamaño $O(d)$ fijo por ítem y tags nuevos se vectorizan sin reentrenamiento.
-\end{itemize}
-\alert{Desafío}: colisiones, alta densidad del perfil y latencia de un escaneo completo.
-\end{column}
-\end{columns}
+% ---------------------------------------------------------------------------
+\begin{frame}{Qué se quiere resolver}
+  \begin{center}
+  \begin{tikzpicture}
+    \foreach \x/\num/\lab in {-4.8/32.0M/calificaciones, -1.6/200\,948/usuarios, 1.6/87\,585/películas, 4.8/131\,620/etiquetas} {
+      \node[draw=accent!30, fill=soft, rounded corners=3pt, minimum width=3.0cm,
+            minimum height=1.05cm, align=center] at (\x,0)
+            {\textbf{\large\num}\\[-2pt]{\tiny\color{muted}\lab}};
+    }
+  \end{tikzpicture}
+  \end{center}
+  \vspace{0.15cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{El problema}
+      \begin{itemize}
+        \item La matriz usuario--película es \(200\,948\times87\,585\) con \alert{0.1886\%} de densidad.
+        \item El vocabulario de etiquetas cambia: un índice explícito obliga a reindexar.
+        \item Hay que responder en milisegundos sin cargar toda la matriz en RAM.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{La apuesta}
+      \begin{itemize}
+        \item Reemplazar el vocabulario por un código binario de \alert{tamaño fijo} por película.
+        \item Similitud por distancia de Hamming; sin diccionario y sin reentrenamiento.
+        \item Alternativas: filtrado colaborativo (matriz completa) y dos etapas con \emph{embeddings} + ANN (más piezas y más costo).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vfill
+  {\tiny\color{muted}Hashing (Indyk \& Motwani, 1998; Weinberger et al., 2009); filtrado colaborativo (Sarwar et al., 2001); recuperación en dos etapas (Covington et al., 2016).}
 \end{frame}
 
-\begin{frame}{Idea de solución}{Arquitectura de Extremo a extremo}
-\begin{enumerate}
-    \item \textbf{ETL en Rust}: lee los CSV, normaliza tags y hashea cada tag a un bit de un vector de $d=2^{16}$ bits (\texttt{etl\_rust/}).
-    \item \textbf{Artefactos}: \texttt{movie\_vectors.bin} (684 MiB mapeado con \texttt{np.memmap}), \texttt{movie\_popcounts.bin} y \texttt{metadata.bin}.
-    \item \textbf{Motor C++}: perfila al usuario, calcula Hamming en paralelo, combina la popularidad y muestrea el top-20 (\texttt{libhamming.so}).
-    \item \textbf{Orquestador Python}: \texttt{serve.py} carga los artefactos y expone la consulta interactiva por \texttt{userId}.
-\end{enumerate}
-\vfill
-Diseño clave: \alert{todo el cómputo pesado ocurre en C++ // OpenMP}; Python sólo prepara arreglos contiguos y muestra resultados.
+% ---------------------------------------------------------------------------
+\begin{frame}{El flujo completo}{Cuatro etapas, tres artefactos, un escaneo}
+  \begin{center}
+  \begin{tikzpicture}
+    \node[stage] (a) {\textbf{MovieLens 32M}\\ 877 MB ratings\\ 72 MB tags};
+    \node[stage, right=0.42cm of a] (b) {\textbf{ETL Rust}\\ normaliza tags\\ MurmurHash3};
+    \node[stage, right=0.42cm of b] (c) {\textbf{3 artefactos}\\ 684 MiB vectores\\ 250 MiB metadata};
+    \node[stage, right=0.42cm of c] (d) {\textbf{Motor C++}\\ perfil + Hamming\\ top-30 por hilo};
+    \node[stage, fill=accent!12, draw=accent!60, right=0.42cm of d] (e) {\textbf{Top-20}\\ híbrido + softmax\\ 20 de 30};
+    \foreach \x/\y in {a/b,b/c,c/d,d/e} \draw[arr] (\x) -- (\y);
+  \end{tikzpicture}\\[0.15cm]
+  {\scriptsize\color{muted}un tag $\to$ 1 bit \quad$\cdot$\quad una película $\to$ 8 KiB \quad$\cdot$\quad una consulta $\to$ $\approx$400 MiB}
+  \end{center}
+  \vspace{0.15cm}
+  \begin{itemize}
+    \item \textbf{Etapas 1--2}: 32.0M calificaciones y 2.0M etiquetas se limpian y se convierten en 131\,620 etiquetas y códigos de 8 KiB.
+    \item \textbf{Etapa 3}: tres archivos binarios que se mapean sin cargar todo en RAM.
+    \item \textbf{Etapa 4}: perfil + Hamming sobre 51\,323 películas ($\approx$400 MiB de códigos) + top-30 + muestreo de 20; decenas de milisegundos.
+  \end{itemize}
+  \vspace{0.1cm}
+  {\footnotesize\color{muted}El flujo es determinista; sólo el muestreo final usa una semilla.}
 \end{frame}
 
-\begin{frame}{Representación}{Feature hashing + cuantización binaria}
-\begin{equation}
-b_{m,k} = \bigvee_{\tau \in T_m} \mathbf{1}\!\left[\operatorname{MurmurHash3}_0(\tau) \bmod 2^{16} = k\right]
-\end{equation}
-\begin{itemize}
-    \item Un bit por cubo, 8\,192 bytes por película; 51\,323 películas con tags.
-    \item Sin diccionario: la huella es \alert{independiente de $V$} y los tags nuevos no requieren reindexar.
-    \item Ocupación observada 86.52\% vs.\ 86.58\% teórica; pérdida media por colisión dentro de una película: \alert{0.019\%}, con 98.29\% de las películas sin pérdida.
-    \item $d=2^{16}$ equilibra memoria (4$\times$ menos que $2^{18}$) y densidad del perfil (15.23\% de bits encendidos).
-\end{itemize}
+% ---------------------------------------------------------------------------
+\begin{frame}{Etapa 1 · Ingesta y limpieza}{Qué entra al sistema}
+  \small
+  \begin{tabular}{@{}lrl@{}}
+    \toprule
+    Archivo & Filas & Contenido \\
+    \midrule
+    \texttt{ratings.csv} & 32\,000\,204 & calificación, usuario, película y marca de tiempo \\
+    \texttt{tags.csv} & 2\,000\,066 & usuario, película y etiqueta cruda \\
+    \texttt{movies.csv} & 87\,585 & título y géneros \\
+    \texttt{links.csv} & 87\,585 & identificadores externos (no se usan en la consulta) \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.2cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Calificaciones}
+      \begin{itemize}
+        \item Se conserva la \alert{marca de tiempo}: el orden define el corte de evaluación.
+        \item Se agrupan por usuario como pares \texttt{(índice, rating)}.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Etiquetas}
+      \begin{itemize}
+        \item \(140\,980\to\alert{131\,620}\) tras recortar, pasar a minúsculas y colapsar espacios.
+        \item 9\,360 variantes eliminadas; 6 vacías y 23 duplicados descartados.
+        \item Sólo \alert{58.60\%} de las películas tienen tags: 51\,323 de 87\,585.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vfill
+  \salida{32.0M calificaciones ordenadas, 131\,620 etiquetas y 87\,585 títulos listos para la etapa 2.}
 \end{frame}
 
-\begin{frame}{Motor de recomendación}{Del perfil al top-20}
-\begin{enumerate}
-    \item \textbf{Ponderación no lineal}: $w(r)=(r-3)^{1.8}$ si $r>3$, $w(r)=-(3-r)^{2.5}$ si $r<3$, y $0$ si $r=3$.
-    \item \textbf{Perfil}: acumular $w(r)$ en los bits de cada película vista y binarizar con umbral $>0$.
-    \item \textbf{Recuperación}: distancia de Hamming $\oplus$ + \texttt{popcount} sobre todas las películas, en paralelo; se omiten vistas y sin tags.
-    \item \textbf{Top-30 acotado por hilo} y muestreo desde los 30 candidatos con softmax a $T=5\cdot10^{-4}$ (configuración \alert{sintonizada}).
-    \item \textbf{Score híbrido}: $\mathrm{score}(m)=\mathrm{Sim}_H(m)+\lambda\,\mathrm{popnorm}(m)$, con $\lambda=0.02$ validado, para corregir el sesgo de popularidad.
-    \item \textbf{Muestreo sin reemplazo} de 20 ítems, ordenados por probabilidad.
-\end{enumerate}
+% ---------------------------------------------------------------------------
+\begin{frame}{Etapa 2 · Hashing}{De etiquetas a un código de tamaño fijo}
+  \begin{center}
+    \colorbox{soft}{\parbox{0.90\textwidth}{\centering\small
+      \(b_{m,k}=\bigvee_{\tau\in T_m}\mathbf{1}\!\left[\operatorname{MurmurHash3}_0(\tau)\bmod 2^{16}=k\right]\)
+      \quad con \(k=0,\dots,65\,535\)}}
+  \end{center}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Un tag enciende \alert{un bit}; no se guarda el vocabulario.
+        \item \(87\,585\times8\,192\) B = \alert{684.26 MiB}.
+        \item Ejemplo: \texttt{dystopia} $\to$ bit 12\,933.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Ocupación 86.52\% vs.\ 86.58\% teórica; pérdida por película \alert{0.019\%}, 98.29\% sin pérdida.
+        \item \(2^{15}\) satura el espacio; \(2^{17}\) duplica memoria sin mejora significativa.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.02cm}
+  {\centering
+  \begin{minipage}{0.94\textwidth}
+  \centering
+  \begingroup
+  \renewcommand{\caption}[2][]{}
+  \scriptsize
+  \input{resultados_avance/tabla_sensibilidad}
+  \endgroup
+  \end{minipage}\par}
 \end{frame}
 
-\begin{frame}{Evaluación}{Calidad, diversidad y cobertura}
-\input{resultados_final/tabla_calidad}
-\vfill
-Protocolo: 117 usuarios, split temporal 80/20, relevantes $r\ge4$. El sistema de contenido (3.12\% / 4.92\%) queda bajo el baseline popular (6.67\% / 8.89\%), pero el \alert{híbrido con popularidad} ($\lambda=0.02$) alcanza \alert{6.92\% / 9.38\%}, supera al baseline y conserva mayor novedad y cobertura. El sistema de contenido puro mantiene la mayor cobertura (1.14\%).
+% ---------------------------------------------------------------------------
+\begin{frame}{Etapa 3 · Artefactos}{Lo que queda en disco}
+  \footnotesize
+  \begin{tabular}{@{}p{3.5cm}p{7.1cm}r@{}}
+    \toprule
+    Archivo & Contenido & Tamaño \\
+    \midrule
+    \texttt{movie\_vectors.bin} & \(87\,585\) filas \(\times\) 1\,024 palabras \texttt{u64} (8\,192 B por fila) & 684.26 MiB \\
+    \texttt{movie\_popcounts.bin} & un \texttt{u16} por película, para saltar las que no tienen tags & 0.17 MiB \\
+    \texttt{metadata.bin} & índice, títulos y 32.0M de pares \texttt{(u32, f32)} & 249.56 MiB \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.25cm}
+  \begin{center}
+  \begin{tikzpicture}[x=0.9cm,y=1cm]
+    \fill[accent!75] (0,0) rectangle (10.99,0.5);
+    \fill[accent2!70] (10.99,0) rectangle (14.99,0.5);
+    \node[white,font=\scriptsize\bfseries] at (5.5,0.25) {vectores: 684.26 MiB (73\%)};
+    \node[ink,font=\scriptsize\bfseries] at (13.0,0.25) {metadata: 249.56 MiB};
+    \node[font=\tiny,text=muted,anchor=west] at (0,0.70) {más 0.17 MiB de popcounts: \textbf{933.99 MiB} en total};
+  \end{tikzpicture}
+  \end{center}
+  \vspace{0.1cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item La fila \(m\) es el código de la película \(m\): índice directo, sin búsqueda.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item \texttt{np.memmap}: \(\approx\)430 MiB de RSS al mapear y \(\approx\)870 MiB de pico tras un escaneo.
+      \end{itemize}
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Ablaciones}{Ponderación y temperatura}
-\begin{columns}
-\begin{column}{0.47\textwidth}
-\centering
-\includegraphics[width=\linewidth]{temperatura}
-\end{column}
-\begin{column}{0.47\textwidth}
-\begin{itemize}
-    \item $w(r)$ no lineal queda \alert{muy cerca de $w$ lineal} en P@20 (3.12\% vs.\ 3.16\%) y por encima de $w$ constante (2.35\%).
-    \item La temperatura medida apenas cambia P@20: las distancias están muy empatadas y el muestreo es casi uniforme en el segmento.
-    \item $T=5\cdot10^{-4}$ conserva $dT=32.768$ al cambiar $d$; su efecto práctico es pequeño en este dataset.
-\end{itemize}
-\end{column}
-\end{columns}
+% ---------------------------------------------------------------------------
+\begin{frame}{Etapa 4 · Consulta}{Del perfil al top-20}
+  \begin{center}
+  \begin{tikzpicture}
+    \node[paso] (s1) {\textbf{1 · Perfil}\\ acumular \(w(r)\) en \(2^{16}\) floats};
+    \node[paso, right=0.40cm of s1] (s2) {\textbf{2 · Binarizar}\\ \(>0\Rightarrow1\): perfil de 8 KiB};
+    \node[paso, right=0.40cm of s2] (s3) {\textbf{3 · Hamming}\\ XOR + popcount sobre 51\,323};
+    \node[paso, below=0.50cm of s3] (s4) {\textbf{4 · Top-30}\\ heap acotado por hilo y fusión};
+    \node[paso, left=0.40cm of s4] (s5) {\textbf{5 · Score híbrido}\\ \(\mathrm{Sim}_H+0.02\cdot\mathrm{popnorm}\)};
+    \node[paso, left=0.40cm of s5] (s6) {\textbf{6 · Muestreo}\\ softmax \(T=5\cdot10^{-4}\); top-20};
+    \draw[arr] (s1) -- (s2);
+    \draw[arr] (s2) -- (s3);
+    \draw[arr] (s3) -- (s4);
+    \draw[arr] (s4) -- (s5);
+    \draw[arr] (s5) -- (s6);
+  \end{tikzpicture}
+  \end{center}
+  \vspace{0.25cm}
+  \begin{center}
+    \colorbox{soft}{\parbox{0.92\textwidth}{\centering\footnotesize
+      \textbf{$\approx$400 MiB leídos} (de 684 mapeados) \quad$\cdot$\quad mediana \alert{29.8 ms}\\[1pt]
+      \(3.33\times\) vs.\ referencia \quad$\cdot$\quad \(1.49\times\) con 4 hilos}}
+  \end{center}
+  \vspace{0.1cm}
+  {\footnotesize\color{muted}Memoria de trabajo: máscara 85.5 KiB + acumulador 256 KiB + perfil 8 KiB. El costo es de ancho de banda, no de cómputo.}
 \end{frame}
 
-\begin{frame}{Desempeño}{Latencia y escalabilidad}
-\begin{columns}
-\begin{column}{0.47\textwidth}
-\centering
-\includegraphics[width=\linewidth]{latencia_vs_peliculas}
-\end{column}
-\begin{column}{0.47\textwidth}
-\centering
-\includegraphics[width=\linewidth]{latencia_vs_hilos}
-\end{column}
-\end{columns}
-\vfill
-Las optimizaciones (máscara plana, salto de sin tags, top-$K$ acotado y OpenMP) reducen la latencia mediana de 99.0 ms a \alert{29.8 ms (3.33$\times$)} con el mismo top-20. El escalado con hilos es modesto (1.49$\times$ con 4 hilos) por la sobrecarga de fusión y el ancho de banda de memoria.
+% ---------------------------------------------------------------------------
+\begin{frame}{Una consulta, paso a paso}{Traza real con \texttt{userId} 181646}
+  \begin{columns}[T]
+    \begin{column}{0.45\textwidth}
+      \footnotesize
+      \textbf{Entrada}
+      \begin{itemize}
+        \item 185 calificaciones; 68 valoradas con \(r\ge4\).
+        \item Le gustan \emph{Shawshank Redemption}, \emph{Pulp Fiction} y \emph{Goodfellas}.
+      \end{itemize}
+      \textbf{Perfil}
+      \begin{itemize}
+        \item 10\,019 bits encendidos (\alert{15.3\%} del espacio).
+      \end{itemize}
+      \textbf{Barrido}
+      \begin{itemize}
+        \item 51\,138 candidatas: 51\,323 con vector menos 185 vistas.
+        \item \(d_{\min}=9\,777\Rightarrow \mathrm{Sim}_H=85.08\%\).
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering
+      \scriptsize
+      \begin{tabular}{@{}rlrr@{}}
+        \toprule
+        \# & Película recomendada & \(p\) (\%) & Sim$_H$ \\
+        \midrule
+        1 & American Psycho (2000) & 28.03 & 0.8508 \\
+        2 & Memento (2000) & 19.25 & 0.8488 \\
+        3 & Green Mile, The (1999) & 6.75 & 0.8489 \\
+        4 & Dark Knight, The (2008) & 3.64 & 0.8478 \\
+        5 & Schindler's List (1993) & 3.31 & 0.8474 \\
+        6 & Trainspotting (1996) & 2.85 & 0.8486 \\
+        \bottomrule
+      \end{tabular}\\[0.15cm]
+      {\tiny\color{muted}Primeros 6 de los 20 devueltos (semilla 42).}
+    \end{column}
+  \end{columns}
+  \vfill
+  {\footnotesize Cambian el perfil y las 20 salidas; no el costo del escaneo.}
 \end{frame}
 
-\begin{frame}{Sintonización de hiperparámetros}
-\begin{columns}
-\begin{column}{0.46\textwidth}
-\small
-\begin{itemize}
-    \item Criterio: \alert{maximizar nDCG@20} conservando al menos 90\% de cobertura y novedad.
-    \item Etapa 1: rejilla de $s$ y $T$ con distancias precalculadas; Etapa 2: exponentes $(\alpha,\beta)$ de $w(r)$.
-    \item Resultado: \alert{$s=0$ gana en nDCG y cobertura}; se sintoniza $\beta=2.5$.
-    \item Validación (semilla 202): P@20 2.46$\to$\alert{3.17\%}, nDCG 2.92$\to$\alert{4.86\%}.
-    \item Popularidad: $\lambda=0.02$ elegido en sintonía y confirmado en validación.
-\end{itemize}
-\end{column}
-\begin{column}{0.50\textwidth}
-\centering
-\input{resultados_final/tabla_popularidad}
-\end{column}
-\end{columns}
+% ---------------------------------------------------------------------------
+\begin{frame}{Cómo se evalúa}{Un corte temporal por usuario}
+  \begin{center}
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \fill[accent!22] (0,0) rectangle (9.2,0.6);
+    \fill[accent2!28] (9.2,0) rectangle (11.5,0.6);
+    \node[font=\scriptsize] at (4.6,0.3) {80\% entrenamiento: construye el perfil};
+    \node[font=\scriptsize] at (10.35,0.3) {20\% prueba};
+    \draw[arr] (0,-0.16) -- (11.9,-0.16) node[right,font=\tiny,text=muted] {tiempo};
+  \end{tikzpicture}
+  \end{center}
+  \vspace{0.15cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item 120 usuarios con 50--2000 calificaciones (semilla 42); 117 con ítems de prueba.
+        \item Relevante: película de prueba con \alert{\(r\ge4\)}.
+        \item Se excluyen las vistas; el top-20 se compara contra el 20\% reservado.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Métricas: P@20, R@20, Hit@20, nDCG@20, diversidad, novedad y cobertura.
+        \item Baselines: popular (más calificado en entrenamiento) y aleatorio.
+        \item Validación independiente: 120 usuarios, semilla 202.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vfill
+  {\footnotesize\color{muted}El corte temporal favorece lo reciente: castiga recomendar películas viejas o ya vistas.}
 \end{frame}
 
-\begin{frame}{Mejoras derivadas del curso}
-\begin{columns}
-\begin{column}{0.50\textwidth}
-\textbf{LSH por bandas}: genera candidatos sin escanear las 87k películas; recall del 64.5\% con $b=512$ y 64.6 ms, insuficiente frente al motor C++ exacto ($\sim$30 ms).
-\vfill
-\input{resultados_final/tabla_lsh}
-\end{column}
-\begin{column}{0.47\textwidth}
-\begin{itemize}
-    \item \textbf{Count-Min} ($4096\times4$): top-20 exacto \alert{20/20}, error relativo 2.21\%; alimenta el término de popularidad.
-    \item \textbf{Bandits}: Thompson/UCB1 no muestran ganancia estable frente a softmax.
-    \item \textbf{HyperLogLog}: cardinalidades con error $<2\%$ en 768 B.
-    \item \textbf{Cotas}: Hoeffding ancho con $n=25$; Chernoff acota la ocupación del hash.
-\end{itemize}
-\end{column}
-\end{columns}
+% ---------------------------------------------------------------------------
+\begin{frame}{Resultados de calidad}{El híbrido cierra la brecha con el baseline popular}
+  {\footnotesize\color{muted}117 usuarios, corte temporal 80/20, relevantes \(r\ge4\).}\par
+  {\centering
+  \footnotesize
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Configuración & P@20 (\%) & nDCG@20 (\%) & Novedad & Cobertura (\%) \\
+    \midrule
+    Sintonizado (\(w\) no lineal, \(T=5\cdot10^{-4}\)) & 3.12 & 4.92 & 12.01 & 1.14 \\
+    \textbf{Híbrido contenido + popularidad (\(\lambda=0.02\))} & \textbf{6.92} & \textbf{9.38} & 9.01 & 0.28 \\
+    Top-20 determinista (sin muestreo) & 3.25 & 4.98 & 11.95 & 1.08 \\
+    \(w\) constante & 2.35 & 3.85 & 11.74 & 0.48 \\
+    Baseline popular & 6.67 & 8.89 & 8.86 & 0.23 \\
+    Baseline aleatorio & 0.17 & 0.19 & 14.28 & 4.44 \\
+    \bottomrule
+  \end{tabular}\\[0.1cm]
+  {\tiny\color{muted}Tabla completa con ablaciones de \(w\), \(T\) y R@20 en el informe.}\par}
+  \vfill
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Contenido puro: 3.12\% / 4.92\%; el popular lo duplica porque el test se concentra en lo reciente.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Híbrido: \alert{6.92\% / 9.38\%}, supera al popular (6.67\% / 8.89\%) con más novedad y cobertura.
+      \end{itemize}
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Discusión crítica}
-\begin{columns}
-\begin{column}{0.47\textwidth}
-\alert{A favor}
-\begin{itemize}
-    \item Costo predecible e independiente de $V$; sin sincronización de diccionario.
-    \item Colisiones irrelevantes dentro de una película (0.019\%).
-    \item Latencia interactiva con $\sim$87k películas.
-    \item El término de popularidad validado cierra la brecha de precisión (6.92\% vs.\ 6.67\% del baseline).
-\end{itemize}
-\end{column}
-\begin{column}{0.47\textwidth}
-\alert{Limitaciones}
-\begin{itemize}
-    \item El híbrido reduce cobertura (1.14\%$\to$0.28\%) y novedad (12.01$\to$9.01): prioriza acierto sobre descubrimiento.
-    \item 684 MiB de códigos frente a 19.79 MiB del enfoque explícito.
-    \item Con $d$ pequeño el perfil se acerca al 50\% aleatorio.
-    \item Búsqueda exhaustiva: escala lineal con el catálogo.
-    \item Sólo 58.6\% de las películas tienen tags.
-\end{itemize}
-\end{column}
-\end{columns}
+% ---------------------------------------------------------------------------
+\begin{frame}{Sintonización}{Las decisiones que cambiaron el resultado}
+  {\footnotesize\color{muted}117 usuarios (semilla 42) para sintonizar; 120 usuarios (semilla 202) para validar.}\par
+  {\centering
+  \begin{minipage}{11.2cm}
+  \centering
+  \begingroup
+  \renewcommand{\caption}[2][]{}
+  \scriptsize
+  \input{resultados_final/tabla_popularidad}
+  \endgroup
+  \end{minipage}\par}
+  \vspace{0.05cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item \(\lambda=0.02\) se elige en sintonización y se confirma en validación: 7.04\% / 9.89\% vs.\ 6.67\% / 8.65\% del popular.
+        \item \(\lambda=0.015\) y \(0.02\) quedan dentro del ruido; se mantiene \(0.02\).
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item Sin recorte (\(s=0\)), \(T=5\cdot10^{-4}\), \(\alpha=1.8\), \(\beta=2.5\).
+        \item Validación del conjunto: P@20 \(2.46\to\alert{3.17\%}\), nDCG@20 \(2.92\to\alert{4.86\%}\).
+      \end{itemize}
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Conclusiones}
-\begin{itemize}
-    \item Se implementó y evaluó el sistema completo: ETL, artefactos, motor y orquestador.
-    \item Feature hashing + ponderación no lineal + Hamming ofrece recomendaciones con latencia interactiva y resultados reproducibles.
-    \item Decisiones validadas: $d=2^{16}$, $T=5\cdot10^{-4}$, $\beta=2.5$, top-30 sin recorte y $\lambda=0.02$ para popularidad.
-    \item La compensación central es \alert{memoria/tiempo vs.\ calidad y diversidad}; el híbrido gana precisión al costo de cobertura.
-\end{itemize}
-\vfill
-Código e informe: \url{https://github.com/Falling-Bridge/Sistema_de_recomendacion_de_peliculas}
+% ---------------------------------------------------------------------------
+\begin{frame}{Resultados de desempeño}{Latencia y memoria del escaneo}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{latencia_vs_peliculas}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{latencia_vs_hilos}
+    \end{column}
+  \end{columns}
+  \vspace{0.2cm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item 99.02 ms \(\to\) \alert{29.75 ms} de mediana (\(3.33\times\)), con el mismo top-20.
+        \item 4 hilos: 48.45 \(\to\) 32.49 ms (\(1.49\times\)): manda el ancho de banda.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \item 10k \(\to\) 87.6k películas: la mediana sube de 13.6 a 61.8 ms; el costo es lineal en el catálogo.
+        \item Presupuesto: 684.26 + 249.56 MiB \(\approx\) \alert{934 MiB} en disco.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Qué se probó del curso}{Sólo entra al flujo lo que mejora calidad o costo}
+  \small
+  \renewcommand{\arraystretch}{1.30}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}p{2.7cm}p{3.0cm}p{3.3cm}p{4.1cm}@{}}
+    \toprule
+    Técnica & Prueba & Resultado & Decisión \\
+    \midrule
+    LSH por bandas & \(b=512\), 20 usuarios & recall@30 64.5\%; 64.6 ms & \alert{no}: el exacto tarda 29.8 ms \\
+    Count-Min \(4096\times4\) & 32.0M ratings & top-20 20/20; error 2.21\% & \alert{sí}: señal de popularidad \\
+    HyperLogLog & \(m=1024\) & 768 B; error \(<2\%\) & \alert{sí}: monitoreo \\
+    Bandits TS/UCB1 & 25 usuarios, dos semillas & sin ganancia estable & \alert{no}: se mantiene softmax \\
+    \bottomrule
+  \end{tabular}
+  \vfill
+  {\footnotesize\color{muted}Criterio: sólo entra al flujo final lo que mejora calidad o costo sin romper la reproducibilidad. Con todas las bandas, el LSH llega a 88.2\% de recall.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Balance y conclusiones}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \footnotesize
+      \textbf{A favor}
+      \begin{itemize}
+        \item Costo predecible e independiente del vocabulario.
+        \item Colisiones irrelevantes por película (0.019\%).
+        \item 30 ms por consulta sobre 87.6k películas.
+        \item El híbrido supera al baseline popular en P@20 y nDCG@20.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \footnotesize
+      \textbf{Limitaciones}
+      \begin{itemize}
+        \item 684 MiB de códigos frente a 19.79 MiB de una representación dispersa.
+        \item El híbrido baja cobertura (1.14\% \(\to\) 0.28\%) y novedad (12.01 \(\to\) 9.01).
+        \item Sólo 58.6\% de las películas tienen tags.
+        \item El escaneo es exhaustivo: la latencia crece con el catálogo.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vfill
+  \begin{center}
+    \colorbox{soft}{\parbox{0.94\textwidth}{\footnotesize
+      \textbf{Conclusión.} El flujo completo funciona y es medible: un código binario fijo reemplaza al vocabulario, el escaneo cabe en decenas de milisegundos y el ranking híbrido recupera la precisión que el contenido puro pierde. El precio explícito es memoria y cobertura, no calidad.\par
+      \vspace{2pt}
+      \scriptsize\href{https://github.com/Falling-Bridge/Sistema_de_recomendacion_de_peliculas}{github.com/Falling-Bridge/Sistema\_de\_recomendacion\_de\_peliculas}}}
+  \end{center}
 \end{frame}
 
 \end{document}
