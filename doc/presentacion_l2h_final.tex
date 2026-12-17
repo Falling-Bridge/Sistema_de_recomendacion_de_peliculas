@@ -218,27 +218,28 @@
 
 \begin{frame}{Evaluación end-to-end (recomendación)}
   \small
-  Split temporal 80/20, relevante si rating$\geq$4.0, 496 usuarios (seed 42). $\lambda,T$ re-sintonizados para PCAH.
+  Split temporal 80/20, rating$\geq$4.0 relevante. Sintonización en 200 usuarios; validación hold-out (495 usuarios, seed 2025).
   \begin{center}
-  \begin{tabular}{lrrrrrr}
+  \begin{tabular}{lrrrrr}
     \toprule
-    Configuración & bits & P@20 & R@20 & HR@20 & NDCG@20 & Div \\
+    Configuración & bits & P@20 & HR@20 & NDCG@20 & Div \\
     \midrule
-    MurmurHash + pop & 65536 & 5.00\% & 5.82\% & 48.19\% & 7.35\% & 1.51\% \\
-    PCAH 256 + pop (tuned) & 256 & 5.22\% & 6.21\% & 48.79\% & 7.14\% & 40.79\% \\
-    \textbf{PCAH 512 + pop (tuned)} & \textbf{512} & \textbf{6.83\%} & \textbf{8.53\%} & \textbf{53.83\%} & \textbf{8.86\%} & \textbf{41.65\%} \\
+    MurmurHash + pop (original) & 65536 & 5.21\% & 50.51\% & 8.29\% & 1.50\% \\
+    MurmurHash + pop (tuned)    & 65536 & \textbf{8.59\%} & 51.92\% & \textbf{11.60\%} & 1.31\% \\
+    PCAH 256 + pop (tuned)      & 256   & 4.97\% & 46.87\% & 6.74\% & 40.46\% \\
+    PCAH 512 + pop (tuned)      & 512   & 6.75\% & \textbf{52.12\%} & 9.15\% & \textbf{41.77\%} \\
     \bottomrule
   \end{tabular}
   \end{center}
   \vspace{0.1em}
-  \small Con scoring continuo + sintonización ($\lambda=0.1, T=5\!\times\!10^{-5}$), PCAH 512 supera al baseline en P/R/HR/NDCG y además mejora diversidad (41.7\% vs 1.5\%).
+  \small PCAH 512 supera al baseline original y da mucha más diversidad/memoria (124$\times$ menos); al re-sintonizar también 65k, 65k mantiene ventaja en NDCG (costo de compacidad).
 \end{frame}
 
 \begin{frame}{Discusión crítica}
   \begin{itemize}
     \item \textbf{Ganancia en recuperación de contenido}: PCAH mejora preservación de vecinos por bit (R@20 0.239 vs 0.090 a 256 bits) y reduce latencia/memoria.
-    \item \textbf{Corrección y sintonización}: el perfil binarizado saturaba con códigos densos ($\sim$50\%); se cambió a \textbf{scoring continuo} (dot product). Luego se re-sintonizó $\lambda,T$ para $k$ compacto.
-    \item \textbf{Resultado final}: PCAH 512+pop (tuned) supera al baseline 65536 en P/R/HR/NDCG (6.83/8.53/53.83/8.86\% vs 5.00/5.82/48.19/7.35\%) con mucha mayor diversidad (41.7\% vs 1.5\%) y 124$\times$ menos memoria.
+    \item \textbf{Corrección y sintonización}: el perfil binarizado saturaba con códigos densos ($\sim$50\%); se cambió a \textbf{scoring continuo} y se re-sintonizó $\lambda,T$.
+    \item \textbf{Hold-out (justo)}: PCAH 512 supera al baseline original (NDCG 9.15\% vs 8.29\%) con mucha más diversidad (41.8\% vs 1.5\%) y 124$\times$ menos memoria. Pero re-sintonizando también 65k, 65k queda mejor (NDCG 11.60\%): la compacidad tiene costo de calidad.
     \item \textbf{PCAH vs ITQ}: ITQ no superó a PCAH en recall@10/20 (solo en recall@50 a 512 bits).
     \item \textbf{Costo offline}: 127 s PCAH 256, 641 s PCAH 512 vs 27 s MurmurHash (aceptable, una vez).
   \end{itemize}
@@ -247,8 +248,8 @@
 \begin{frame}{Conclusiones}
   \begin{itemize}
     \item Se implementó \textbf{L2H two-stage} (PCAH/ITQ) según el survey (arXiv:2412.03875), con función hash aprendida y motor compatible.
-    \item \textbf{Recuperación de contenido}: PCAH 256 mejora 2.65$\times$ recall@20 vs MurmurHash (mismo presupuesto), con 38$\times$ menos latencia y 241$\times$ menos memoria.
-    \item \textbf{End-to-end (tuned)}: PCAH 512+pop supera al baseline 65536 (P@20 6.83\% vs 5.00\%, HR@20 53.8\% vs 48.2\%, NDCG@20 8.86\% vs 7.35\%) con mucha mayor diversidad (41.7\% vs 1.5\%) y 124$\times$ menos memoria, tras scoring continuo y re-sintonización.
+    \item \textbf{Recuperación de contenido}: PCAH 256 mejora 2.65$\times$ recall@20 vs MurmurHash, con 38$\times$ menos latencia y 241$\times$ menos memoria.
+    \item \textbf{End-to-end (hold-out)}: PCAH 512 supera al baseline original (NDCG 9.15\% vs 8.29\%) con mucha más diversidad (41.8\% vs 1.5\%) y 124$\times$ menos memoria. Con ambos re-sintonizados, 65k rinde más (NDCG 11.60\%): compacidad vs calidad.
   \end{itemize}
 
   \vspace{0.4em}
