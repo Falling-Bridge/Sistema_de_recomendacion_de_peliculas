@@ -1,0 +1,188 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{Madrid}
+\usecolortheme{default}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\title[Hash aprendido (L2H)]{Avance: aprendizaje de la función hash\\con métodos L2H para el recomendador}
+\subtitle{Rama \texttt{l2h-aprender-hash} --- basado en Luo et al., arXiv:2412.03875}
+\author{Sistema de recomendación de películas}
+\date{}
+
+\setbeamertemplate{navigation symbols}{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Motivación: ¿por qué aprender la función hash?}
+  \textbf{Estado actual (rama principal):}
+  \begin{itemize}
+    \item Feature hashing \textbf{data-independent} con MurmurHash3: $bit = h(tag) \bmod 2^{16}$.
+    \item Simple y sin entrenamiento, pero la función hash es aleatoria: no usa la estructura de los datos.
+    \item Vectores grandes (65\,536 bits = 8 KB por película, 684 MB en total) y escaneo Hamming sobre 1024 words.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Pregunta de esta rama:}
+  \begin{block}{}
+    ¿Podemos \emph{aprender} la función hash desde los datos para obtener códigos compactos que preserven mejor la similitud y aceleren la consulta?
+  \end{block}
+
+  \vspace{0.2em}
+  Referencia: Fangyuan Luo et al., \textit{Learning to Hash for Recommendation: A Survey}, arXiv:2412.03875 (2024/2025).
+\end{frame}
+
+\begin{frame}{Idea L2H tomada del paper}
+  El survey organiza HashRec en una taxonomía; aquí se usa la estrategia \textbf{two-stage} (relajación + cuantización):
+
+  \vspace{0.4em}
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.6cm,
+    box/.style={draw, rounded corners, align=center, minimum width=2.8cm, minimum height=0.9cm, fill=blue!5},
+    arrow/.style={-Latex, thick}
+  ]
+    \node[box] (tags) {Tags por película\\(TF-IDF, vocab 57k)};
+    \node[box, right=of tags] (pca) {Relajación\\PCA/SVD $\rightarrow V\in\mathbb{R}^{n\times k}$};
+    \node[box, right=of pca] (q) {Cuantización\\PCAH / ITQ};
+    \node[box, right=of q] (code) {Código binario\\$B\in\{0,1\}^{n\times k}$};
+    \draw[arrow] (tags) -- (pca);
+    \draw[arrow] (pca) -- (q);
+    \draw[arrow] (q) -- (code);
+  \end{tikzpicture}
+
+  \vspace{0.6em}
+  \begin{itemize}
+    \item \textbf{PCAH}: cuantización directa por signo, $B = \mathrm{sign}(V)$.
+    \item \textbf{ITQ}: aprende rotación $R$ minimizando pérdida de cuantización
+    \[
+      \min_{B,R}\ \|B - V R\|_F^2 \quad \text{s.t. } R^T R = I,\; B\in\{-1,+1\}^{n\times k}.
+    \]
+    \item Función hash aprendida: $b(x)=\mathrm{sign}((f(x)-\mu)W R)$ (data-dependent).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Qué se implementó en la rama}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \textbf{Nuevo código}
+      \begin{itemize}
+        \item \texttt{l2h\_hash.py}: entrena PCAH/ITQ, exporta artefactos compatibles y guarda el modelo (\texttt{mu,W,R,vocab}).
+        \item \texttt{comparar\_l2h.py}: comparación rápida baseline vs L2H.
+        \item \texttt{experimentos\_l2h.py}: barrido exhaustivo de bits.
+        \item \texttt{benchmark\_latencia\_l2h.py}: latencia por \texttt{num\_bits}.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \textbf{Integración}
+      \begin{itemize}
+        \item Motor C++ acepta \texttt{num\_bits} (firma original preservada + \texttt{recommend\_for\_user\_nb}).
+        \item \texttt{serve.py} lee \texttt{l2h\_manifest.json} y escala temperatura ($d\cdot T$ constante).
+        \item Makefile: \texttt{make l2h}, \texttt{l2h\_test}, \texttt{run\_l2h}.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.5em}
+  \small Artefactos generados en el mismo formato binario: el motor no cambia su lógica de Hamming, solo la longitud del código.
+\end{frame}
+
+\begin{frame}{Calidad: preservación de vecinos (ml-32m)}
+  \small
+  200 consultas; ground truth = top-$k$ por coseno TF-IDF; métrica = recall@$k$ por Hamming.
+  \vspace{0.2em}
+  \begin{center}
+  \begin{tabular}{lrrrrr}
+    \toprule
+    Método & bits & build (s) & R@10 & R@20 & R@50 \\
+    \midrule
+    MurmurHash & 64  & 29  & 0.033 & 0.037 & 0.041 \\
+    PCAH (L2H) & 64  & 15  & \textbf{0.132} & \textbf{0.148} & \textbf{0.161} \\
+    ITQ  (L2H) & 64  & 28  & 0.055 & 0.079 & 0.100 \\
+    \midrule
+    MurmurHash & 256 & 30  & 0.078 & 0.090 & 0.111 \\
+    PCAH (L2H) & 256 & 127 & \textbf{0.212} & \textbf{0.239} & \textbf{0.267} \\
+    ITQ  (L2H) & 256 & 199 & 0.130 & 0.166 & 0.233 \\
+    \midrule
+    MurmurHash & 512 & 26  & 0.100 & 0.122 & 0.139 \\
+    PCAH (L2H) & 512 & 372 & \textbf{0.275} & \textbf{0.296} & 0.333 \\
+    ITQ  (L2H) & 512 & 641 & 0.232 & 0.276 & \textbf{0.360} \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+
+  \vspace{0.2em}
+  \small PCAH obtiene hasta \textbf{2.65$\times$} el recall@20 de MurmurHash al mismo presupuesto (256 bits).
+\end{frame}
+
+\begin{frame}{Desempeño y memoria}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \textbf{Latencia de recomendación} (51\,055 pelis, 100 corridas)
+      \small
+      \begin{center}
+      \begin{tabular}{rrr}
+        \toprule
+        bits & mediana & speedup \\
+        \midrule
+        64    & 1.82 ms  & 41.3$\times$ \\
+        256   & 1.96 ms  & 38.3$\times$ \\
+        512   & 2.49 ms  & 30.3$\times$ \\
+        65536 & 75.29 ms & 1.0$\times$ \\
+        \bottomrule
+      \end{tabular}
+      \end{center}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \textbf{Memoria serving} (87\,585 pelis)
+      \small
+      \begin{center}
+      \begin{tabular}{rr}
+        \toprule
+        bits & total \\
+        \midrule
+        256   & 2.84 MB \\
+        512   & 5.51 MB \\
+        65536 & 684.42 MB \\
+        \bottomrule
+      \end{tabular}
+      \end{center}
+      \vspace{0.3em}
+      \normalsize
+      256 bits = \textbf{241$\times$} menos memoria que el baseline de 65\,536 bits.
+    \end{column}
+  \end{columns}
+
+  \vspace{0.6em}
+  \begin{block}{Tradeoff}
+    L2H cuesta más \emph{build} offline (PCA/SVD), pero gana en calidad por bit, latencia y memoria.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Conclusión y próximos pasos}
+  \textbf{Conclusión del avance}
+  \begin{itemize}
+    \item Se aprendió la función hash (L2H, two-stage) en vez de usar MurmurHash aleatorio.
+    \item \textbf{PCAH 256 bits} es el mejor tradeoff observado: +165\% recall@20 vs MurmurHash (mismo presupuesto), 38$\times$ más rápido y 241$\times$ menos memoria que el esquema de 65\,536 bits.
+    \item ITQ implementa la idea de minimizar pérdida de cuantización del paper, pero requiere ajuste para superar a PCAH en este dataset.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Próximos pasos}
+  \begin{itemize}
+    \item Ajustar ITQ (más iteraciones / centrado / más bits) y evaluar \texttt{PCAH/ITQ} en la métrica de recomendación end-to-end (P@20, nDCG).
+    \item Probar objetivos supervisados del paper (p. ej. DCF/DPR, two-tower colaborativo) para incorporar interacciones usuario-ítem.
+    \item Comparar contra el baseline 65\,536 bits en calidad de recomendación (no solo preservación de vecinos).
+  \end{itemize}
+\end{frame}
+
+\end{document}
