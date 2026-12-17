@@ -85,7 +85,7 @@
     \begin{column}{0.46\textwidth}
       \textbf{Integración}
       \begin{itemize}
-        \item Motor C++ acepta \texttt{num\_bits} (firma original preservada + \texttt{recommend\_for\_user\_nb}).
+        \item Motor C++ acepta \texttt{num\_bits} y usa scoring continuo (dot product) para evitar saturación de códigos densos.
         \item \texttt{serve.py} lee \texttt{l2h\_manifest.json} y escala temperatura ($d\cdot T$ constante).
         \item Makefile: \texttt{make l2h}, \texttt{l2h\_test}, \texttt{run\_l2h}.
       \end{itemize}
@@ -98,7 +98,7 @@
 
 \begin{frame}{Calidad: preservación de vecinos (ml-32m)}
   \small
-  200 consultas; ground truth = top-$k$ por coseno TF-IDF; métrica = recall@$k$ por Hamming.
+  200 consultas; ground truth = top-$k$ por coseno TF-IDF; métricas paper: Recall@K/NDCG@K.
   \vspace{0.2em}
   \begin{center}
   \begin{tabular}{lrrrrr}
@@ -119,9 +119,8 @@
     \bottomrule
   \end{tabular}
   \end{center}
-
   \vspace{0.2em}
-  \small PCAH obtiene hasta \textbf{2.65$\times$} el recall@20 de MurmurHash al mismo presupuesto (256 bits).
+  \small PCAH: hasta \textbf{2.65$\times$} recall@20 vs MurmurHash (256 bits). NDCG@20 (256b): 0.105 / 0.270 / 0.211.
 \end{frame}
 
 \begin{frame}{Desempeño y memoria}
@@ -168,21 +167,34 @@
   \end{block}
 \end{frame}
 
-\begin{frame}{Conclusión y próximos pasos}
-  \textbf{Conclusión del avance}
+\begin{frame}{End-to-end y estado actual}
+  \small
+  \begin{center}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Configuración & bits & P@20 & R@20 & HR@20 & NDCG@20 & Div \\
+    \midrule
+    MurmurHash + pop & 65536 & 5.00\% & 5.82\% & 48.19\% & 7.35\% & 1.51\% \\
+    PCAH 256 + pop (tuned) & 256 & 5.22\% & 6.21\% & 48.79\% & 7.14\% & 40.79\% \\
+    \textbf{PCAH 512 + pop (tuned)} & \textbf{512} & \textbf{6.83\%} & \textbf{8.53\%} & \textbf{53.83\%} & \textbf{8.86\%} & \textbf{41.65\%} \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \vspace{0.2em}
   \begin{itemize}
-    \item Se aprendió la función hash (L2H, two-stage) en vez de usar MurmurHash aleatorio.
-    \item \textbf{PCAH 256 bits} es el mejor tradeoff observado: +165\% recall@20 vs MurmurHash (mismo presupuesto), 38$\times$ más rápido y 241$\times$ menos memoria que el esquema de 65\,536 bits.
-    \item ITQ implementa la idea de minimizar pérdida de cuantización del paper, pero requiere ajuste para superar a PCAH en este dataset.
+    \item Se corrigió saturación de perfil (scoring continuo por dot product) y se re-sintonizó $\lambda,T$.
+    \item PCAH 512 tuned supera baseline 65536 en P/R/HR/NDCG con 41.7\% diversidad (vs 1.5\%) y 124$\times$ menos memoria.
   \end{itemize}
+\end{frame}
 
-  \vspace{0.4em}
-  \textbf{Próximos pasos}
+\begin{frame}{Conclusiones}
   \begin{itemize}
-    \item Ajustar ITQ (más iteraciones / centrado / más bits) y evaluar \texttt{PCAH/ITQ} en la métrica de recomendación end-to-end (P@20, nDCG).
-    \item Probar objetivos supervisados del paper (p. ej. DCF/DPR, two-tower colaborativo) para incorporar interacciones usuario-ítem.
-    \item Comparar contra el baseline 65\,536 bits en calidad de recomendación (no solo preservación de vecinos).
+    \item Se aprendió la función hash (L2H, two-stage, arXiv:2412.03875) en vez de MurmurHash aleatorio.
+    \item PCAH mejora recuperación de contenido por bit y, tras fix + sintonización, también mejora recomendación end-to-end.
+    \item \textbf{PCAH 512 (tuned)}: mejor tradeoff final (calidad + diversidad + 124$\times$ menos memoria + menor latencia).
   \end{itemize}
+  \vspace{0.3em}
+  \textbf{Próximos pasos}: ITQ/DCF/DPR colaborativo, ajuste de $w(r)$ para $k$ compacto, validación hold-out.
 \end{frame}
 
 \end{document}
