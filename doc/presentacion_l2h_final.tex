@@ -224,41 +224,41 @@
     \toprule
     Configuración & bits & P@20 & R@20 & HR@20 & NDCG@20 & Div \\
     \midrule
-    MurmurHash + pop ($\lambda$=0.02) & 65536 & \textbf{6.76\%} & \textbf{7.68\%} & \textbf{56.65\%} & \textbf{9.19\%} & 1.06\% \\
-    PCAH 256 + pop (L2H) & 256 & 0.28\% & 0.44\% & 4.64\% & 0.41\% & 39.49\% \\
-    PCAH 512 + pop (L2H) & 512 & 0.65\% & 0.94\% & 11.69\% & 1.23\% & 46.45\% \\
-    PCAH 256 solo contenido & 256 & 0.21\% & 0.31\% & 3.83\% & 0.27\% & 38.99\% \\
-    PCAH 512 solo contenido & 512 & 0.26\% & 0.43\% & 5.04\% & 0.42\% & 46.16\% \\
+    MurmurHash + pop ($\lambda$=0.02) & 65536 & \textbf{5.00\%} & \textbf{5.82\%} & \textbf{48.19\%} & \textbf{7.35\%} & 1.51\% \\
+    PCAH 256 + pop (L2H) & 256 & 1.85\% & 2.25\% & 28.43\% & 2.57\% & 40.79\% \\
+    PCAH 512 + pop (L2H) & 512 & 2.75\% & 3.23\% & 36.09\% & 3.97\% & 43.65\% \\
+    PCAH 256 solo contenido & 256 & 0.75\% & 0.92\% & 12.90\% & 0.97\% & 39.38\% \\
+    PCAH 512 solo contenido & 512 & 0.78\% & 1.00\% & 13.31\% & 1.31\% & 43.73\% \\
     \bottomrule
   \end{tabular}
   \end{center}
   \vspace{0.1em}
-  \small Los códigos L2H compactos preservan vecinos (recall de contenido), pero el perfil acumulado+binario satura (densidad $\sim$50\%), perdiendo discriminación en recomendación end-to-end.
+  \small Scoring por perfil continuo (dot product) evita la saturación de códigos densos: PCAH 512+pop pasa de HR@20 11.7\% (perfil binarizado) a 36.1\%.
 \end{frame}
 
 \begin{frame}{Discusión crítica}
   \begin{itemize}
-    \item \textbf{Ganancia en recuperación de contenido}: PCAH mejora claramente la preservación de vecinos por bit (R@20 0.239 vs 0.090 a 256 bits) y reduce latencia/memoria.
-    \item \textbf{Brecha end-to-end}: al integrar PCAH al recomendador (perfil acumulado + Hamming), la calidad cae fuerte vs. MurmurHash 65536. Causa probable: códigos densos/balanceados ($\sim$50\%) saturan el perfil binario; el mecanismo estaba calibrado para vectores sparse de alta dimensión.
-    \item \textbf{PCAH vs ITQ}: ITQ minimiza pérdida de cuantización, pero no superó a PCAH en recall@10/20 (solo en recall@50 a 512 bits).
-    \item \textbf{Costo offline}: aceptable (127 s PCAH 256, 641 s PCAH 512) frente a 27 s MurmurHash.
-    \item \textbf{Implicación}: L2H sirve para \emph{indexación/recuperación} de vecinos; para recomendación end-to-end hace falta adaptar la agregación (p. ej. puntaje en espacio continuo, o HashRec colaborativo tipo DCF/DPR del paper).
+    \item \textbf{Ganancia en recuperación de contenido}: PCAH mejora preservación de vecinos por bit (R@20 0.239 vs 0.090 a 256 bits) y reduce latencia/memoria.
+    \item \textbf{Corrección de la caída end-to-end}: la integración inicial (perfil binarizado + Hamming) saturaba con códigos densos ($\sim$50\%). Se cambió a scoring por \textbf{perfil continuo} (dot product sobre bits activos), subiendo PCAH 512+pop de HR@20 11.7\% a 36.1\% (NDCG 1.23\% a 3.97\%).
+    \item \textbf{Brecha restante}: PCAH 512+pop (HR@20 36.1\%, NDCG 3.97\%) aún no iguala a MurmurHash 65536 (48.2\%, 7.35\%); faltan hiperparámetros re-sintonizados por $k$ y/o objetivo de recomendación.
+    \item \textbf{PCAH vs ITQ}: ITQ no superó a PCAH en recall@10/20 (solo en recall@50 a 512 bits).
+    \item \textbf{Costo offline}: 127 s PCAH 256, 641 s PCAH 512 vs 27 s MurmurHash (aceptable, una vez).
   \end{itemize}
 \end{frame}
 
 \begin{frame}{Conclusiones}
   \begin{itemize}
-    \item Se implementó \textbf{L2H two-stage} (PCAH/ITQ) según el survey (arXiv:2412.03875), con función hash aprendida y artefactos compatibles con el motor.
-    \item En \textbf{recuperación de contenido} (métrica de vecinos, Recall/NDCG@K): PCAH 256 mejora 2.65$\times$ el recall@20 vs MurmurHash al mismo presupuesto, con 38$\times$ menos latencia y 241$\times$ menos memoria.
-    \item En \textbf{recomendación end-to-end} (P@20/NDCG@20/HR@20): la integración directa cae vs. baseline 65536; los códigos compactos densos saturan el perfil binario. La ganancia de L2H se observa en retrieval, no aún en ranking final.
+    \item Se implementó \textbf{L2H two-stage} (PCAH/ITQ) según el survey (arXiv:2412.03875), con función hash aprendida y motor compatible.
+    \item En \textbf{recuperación de contenido}: PCAH 256 mejora 2.65$\times$ recall@20 vs MurmurHash (mismo presupuesto), con 38$\times$ menos latencia y 241$\times$ menos memoria.
+    \item En \textbf{recomendación end-to-end}: la integración inicial caía por saturación del perfil binario; con scoring continuo (dot product) PCAH 512+pop llega a HR@20 36.1\% / NDCG@20 3.97\% (vs 48.2\% / 7.35\% del baseline 65536). Queda brecha, pero la caída se corrigió en gran parte.
   \end{itemize}
 
   \vspace{0.4em}
   \textbf{Trabajo futuro}
   \begin{itemize}
-    \item Adaptar agregación de perfil para códigos densos (scoring continuo / asimétrico).
-    \item Probar HashRec colaborativo del paper (DCF, DPR, two-tower) con métricas HR/NDCG/AUC.
-    \item Híbrido contenido+colaborativo y ajuste de hiperparámetros por $k$ bits.
+    \item Re-sintonizar $T,\lambda,w(r)$ por $k$ bits y probar scoring asimétrico.
+    \item Probar HashRec colaborativo del paper (DCF, DPR) con métricas HR/NDCG/AUC.
+    \item Híbrido contenido+colaborativo para cerrar brecha end-to-end.
   \end{itemize}
 
   \vspace{0.3em}
