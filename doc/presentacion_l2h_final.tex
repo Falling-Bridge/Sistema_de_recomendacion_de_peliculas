@@ -216,29 +216,49 @@
   \end{columns}
 \end{frame}
 
+\begin{frame}{Evaluación end-to-end (recomendación)}
+  \small
+  Split temporal 80/20, relevante si rating$\geq$4.0, 496 usuarios (seed 42). Métricas paper: Recall@20, NDCG@20, HR@20.
+  \begin{center}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Configuración & bits & P@20 & R@20 & HR@20 & NDCG@20 & Div \\
+    \midrule
+    MurmurHash + pop ($\lambda$=0.02) & 65536 & \textbf{6.76\%} & \textbf{7.68\%} & \textbf{56.65\%} & \textbf{9.19\%} & 1.06\% \\
+    PCAH 256 + pop (L2H) & 256 & 0.28\% & 0.44\% & 4.64\% & 0.41\% & 39.49\% \\
+    PCAH 512 + pop (L2H) & 512 & 0.65\% & 0.94\% & 11.69\% & 1.23\% & 46.45\% \\
+    PCAH 256 solo contenido & 256 & 0.21\% & 0.31\% & 3.83\% & 0.27\% & 38.99\% \\
+    PCAH 512 solo contenido & 512 & 0.26\% & 0.43\% & 5.04\% & 0.42\% & 46.16\% \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \vspace{0.1em}
+  \small Los códigos L2H compactos preservan vecinos (recall de contenido), pero el perfil acumulado+binario satura (densidad $\sim$50\%), perdiendo discriminación en recomendación end-to-end.
+\end{frame}
+
 \begin{frame}{Discusión crítica}
   \begin{itemize}
-    \item \textbf{Ganancia real}: aprender el hash (PCAH) mejora claramente la preservación de vecinos por bit y reduce latencia/memoria al permitir códigos compactos.
-    \item \textbf{PCAH vs ITQ}: ITQ minimiza pérdida de cuantización, pero en este dataset no superó a PCAH en recall@10/20 (solo gana en recall@50 a 512 bits). Posibles causas: distribución de features TF-IDF, pocas iteraciones o necesidad de más bits.
-    \item \textbf{Costo offline}: L2H requiere PCA/SVD (127 s para 256 bits, 641 s para 512 bits) frente a 27 s de MurmurHash; es aceptable porque se ejecuta una vez.
-    \item \textbf{Limitación metodológica}: la métrica mide preservación de vecinos de contenido (coseno TF-IDF), no calidad de recomendación end-to-end (P@20/nDCG) ni feedback colaborativo.
-    \item \textbf{Alcance}: solución content-based; el paper también cubre HashRec colaborativo (DCF/DPR/two-tower), no implementado aquí.
+    \item \textbf{Ganancia en recuperación de contenido}: PCAH mejora claramente la preservación de vecinos por bit (R@20 0.239 vs 0.090 a 256 bits) y reduce latencia/memoria.
+    \item \textbf{Brecha end-to-end}: al integrar PCAH al recomendador (perfil acumulado + Hamming), la calidad cae fuerte vs. MurmurHash 65536. Causa probable: códigos densos/balanceados ($\sim$50\%) saturan el perfil binario; el mecanismo estaba calibrado para vectores sparse de alta dimensión.
+    \item \textbf{PCAH vs ITQ}: ITQ minimiza pérdida de cuantización, pero no superó a PCAH en recall@10/20 (solo en recall@50 a 512 bits).
+    \item \textbf{Costo offline}: aceptable (127 s PCAH 256, 641 s PCAH 512) frente a 27 s MurmurHash.
+    \item \textbf{Implicación}: L2H sirve para \emph{indexación/recuperación} de vecinos; para recomendación end-to-end hace falta adaptar la agregación (p. ej. puntaje en espacio continuo, o HashRec colaborativo tipo DCF/DPR del paper).
   \end{itemize}
 \end{frame}
 
 \begin{frame}{Conclusiones}
   \begin{itemize}
-    \item Se reemplazó el hashing aleatorio por una \textbf{función hash aprendida} (L2H two-stage), siguiendo la taxonomía del survey de Luo et al. (arXiv:2412.03875).
-    \item \textbf{PCAH 256 bits} es el mejor tradeoff observado: 2.65$\times$ recall@20 vs MurmurHash (mismo presupuesto), 38$\times$ menos latencia y 241$\times$ menos memoria que el baseline de 65\,536 bits.
-    \item La integración fue compatible con el sistema existente (mismo formato de artefactos, motor C++ con \texttt{num\_bits}).
+    \item Se implementó \textbf{L2H two-stage} (PCAH/ITQ) según el survey (arXiv:2412.03875), con función hash aprendida y artefactos compatibles con el motor.
+    \item En \textbf{recuperación de contenido} (métrica de vecinos, Recall/NDCG@K): PCAH 256 mejora 2.65$\times$ el recall@20 vs MurmurHash al mismo presupuesto, con 38$\times$ menos latencia y 241$\times$ menos memoria.
+    \item En \textbf{recomendación end-to-end} (P@20/NDCG@20/HR@20): la integración directa cae vs. baseline 65536; los códigos compactos densos saturan el perfil binario. La ganancia de L2H se observa en retrieval, no aún en ranking final.
   \end{itemize}
 
   \vspace{0.4em}
   \textbf{Trabajo futuro}
   \begin{itemize}
-    \item Evaluar P@20/nDCG end-to-end con códigos L2H.
-    \item Ajustar ITQ y probar variantes L2H supervisadas/colaborativas (DCF, DPR).
-    \item Explorar códigos híbridos contenido + interacción usuario-ítem.
+    \item Adaptar agregación de perfil para códigos densos (scoring continuo / asimétrico).
+    \item Probar HashRec colaborativo del paper (DCF, DPR, two-tower) con métricas HR/NDCG/AUC.
+    \item Híbrido contenido+colaborativo y ajuste de hiperparámetros por $k$ bits.
   \end{itemize}
 
   \vspace{0.3em}

@@ -50,3 +50,6 @@ verificacion_mejoras/
 # Artefactos L2H aprendidos (generados)
 artifacts_l2h/
 artifacts_l2h_prueba/
+artifacts_l2h_256/
+artifacts_l2h_512/
+artifacts_l2h_*/
