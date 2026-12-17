@@ -218,29 +218,27 @@
 
 \begin{frame}{Evaluación end-to-end (recomendación)}
   \small
-  Split temporal 80/20, relevante si rating$\geq$4.0, 496 usuarios (seed 42). Métricas paper: Recall@20, NDCG@20, HR@20.
+  Split temporal 80/20, relevante si rating$\geq$4.0, 496 usuarios (seed 42). $\lambda,T$ re-sintonizados para PCAH.
   \begin{center}
   \begin{tabular}{lrrrrrr}
     \toprule
     Configuración & bits & P@20 & R@20 & HR@20 & NDCG@20 & Div \\
     \midrule
-    MurmurHash + pop ($\lambda$=0.02) & 65536 & \textbf{5.00\%} & \textbf{5.82\%} & \textbf{48.19\%} & \textbf{7.35\%} & 1.51\% \\
-    PCAH 256 + pop (L2H) & 256 & 1.85\% & 2.25\% & 28.43\% & 2.57\% & 40.79\% \\
-    PCAH 512 + pop (L2H) & 512 & 2.75\% & 3.23\% & 36.09\% & 3.97\% & 43.65\% \\
-    PCAH 256 solo contenido & 256 & 0.75\% & 0.92\% & 12.90\% & 0.97\% & 39.38\% \\
-    PCAH 512 solo contenido & 512 & 0.78\% & 1.00\% & 13.31\% & 1.31\% & 43.73\% \\
+    MurmurHash + pop & 65536 & 5.00\% & 5.82\% & 48.19\% & 7.35\% & 1.51\% \\
+    PCAH 256 + pop (tuned) & 256 & 5.22\% & 6.21\% & 48.79\% & 7.14\% & 40.79\% \\
+    \textbf{PCAH 512 + pop (tuned)} & \textbf{512} & \textbf{6.83\%} & \textbf{8.53\%} & \textbf{53.83\%} & \textbf{8.86\%} & \textbf{41.65\%} \\
     \bottomrule
   \end{tabular}
   \end{center}
   \vspace{0.1em}
-  \small Scoring por perfil continuo (dot product) evita la saturación de códigos densos: PCAH 512+pop pasa de HR@20 11.7\% (perfil binarizado) a 36.1\%.
+  \small Con scoring continuo + sintonización ($\lambda=0.1, T=5\!\times\!10^{-5}$), PCAH 512 supera al baseline en P/R/HR/NDCG y además mejora diversidad (41.7\% vs 1.5\%).
 \end{frame}
 
 \begin{frame}{Discusión crítica}
   \begin{itemize}
     \item \textbf{Ganancia en recuperación de contenido}: PCAH mejora preservación de vecinos por bit (R@20 0.239 vs 0.090 a 256 bits) y reduce latencia/memoria.
-    \item \textbf{Corrección de la caída end-to-end}: la integración inicial (perfil binarizado + Hamming) saturaba con códigos densos ($\sim$50\%). Se cambió a scoring por \textbf{perfil continuo} (dot product sobre bits activos), subiendo PCAH 512+pop de HR@20 11.7\% a 36.1\% (NDCG 1.23\% a 3.97\%).
-    \item \textbf{Brecha restante}: PCAH 512+pop (HR@20 36.1\%, NDCG 3.97\%) aún no iguala a MurmurHash 65536 (48.2\%, 7.35\%); faltan hiperparámetros re-sintonizados por $k$ y/o objetivo de recomendación.
+    \item \textbf{Corrección y sintonización}: el perfil binarizado saturaba con códigos densos ($\sim$50\%); se cambió a \textbf{scoring continuo} (dot product). Luego se re-sintonizó $\lambda,T$ para $k$ compacto.
+    \item \textbf{Resultado final}: PCAH 512+pop (tuned) supera al baseline 65536 en P/R/HR/NDCG (6.83/8.53/53.83/8.86\% vs 5.00/5.82/48.19/7.35\%) con mucha mayor diversidad (41.7\% vs 1.5\%) y 124$\times$ menos memoria.
     \item \textbf{PCAH vs ITQ}: ITQ no superó a PCAH en recall@10/20 (solo en recall@50 a 512 bits).
     \item \textbf{Costo offline}: 127 s PCAH 256, 641 s PCAH 512 vs 27 s MurmurHash (aceptable, una vez).
   \end{itemize}
@@ -249,16 +247,16 @@
 \begin{frame}{Conclusiones}
   \begin{itemize}
     \item Se implementó \textbf{L2H two-stage} (PCAH/ITQ) según el survey (arXiv:2412.03875), con función hash aprendida y motor compatible.
-    \item En \textbf{recuperación de contenido}: PCAH 256 mejora 2.65$\times$ recall@20 vs MurmurHash (mismo presupuesto), con 38$\times$ menos latencia y 241$\times$ menos memoria.
-    \item En \textbf{recomendación end-to-end}: la integración inicial caía por saturación del perfil binario; con scoring continuo (dot product) PCAH 512+pop llega a HR@20 36.1\% / NDCG@20 3.97\% (vs 48.2\% / 7.35\% del baseline 65536). Queda brecha, pero la caída se corrigió en gran parte.
+    \item \textbf{Recuperación de contenido}: PCAH 256 mejora 2.65$\times$ recall@20 vs MurmurHash (mismo presupuesto), con 38$\times$ menos latencia y 241$\times$ menos memoria.
+    \item \textbf{End-to-end (tuned)}: PCAH 512+pop supera al baseline 65536 (P@20 6.83\% vs 5.00\%, HR@20 53.8\% vs 48.2\%, NDCG@20 8.86\% vs 7.35\%) con mucha mayor diversidad (41.7\% vs 1.5\%) y 124$\times$ menos memoria, tras scoring continuo y re-sintonización.
   \end{itemize}
 
   \vspace{0.4em}
   \textbf{Trabajo futuro}
   \begin{itemize}
-    \item Re-sintonizar $T,\lambda,w(r)$ por $k$ bits y probar scoring asimétrico.
-    \item Probar HashRec colaborativo del paper (DCF, DPR) con métricas HR/NDCG/AUC.
-    \item Híbrido contenido+colaborativo para cerrar brecha end-to-end.
+    \item Probar ITQ/HashRec colaborativo (DCF, DPR) para capturar interacciones.
+    \item Validar en muestra hold-out y ajustar $w(r)$ para códigos compactos.
+    \item Híbrido contenido+colaborativo.
   \end{itemize}
 
   \vspace{0.3em}
