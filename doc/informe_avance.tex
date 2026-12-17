@@ -52,7 +52,7 @@ La matriz usuario--película tiene una dispersión del 0.1886\%: 32 millones de 
 \label{fig:tags_pelicula}
 \end{figure}
 
-La limpieza aplica una regla determinista y de una sola pasada: recortar espacios en los bordes, colapsar espacios internos repetidos y convertir a minúsculas. Se descartan las etiquetas que quedan vacías. La misma regla está implementada en \path{avance_utils.py} (Python) y en \path{etl_rust/src/main.rs} (Rust), de modo que el análisis y los artefactos usan exactamente el mismo criterio.
+La limpieza aplica una regla determinista y de una sola pasada: recortar espacios en los bordes, colapsar espacios internos repetidos y convertir a minúsculas. Se descartan las etiquetas que quedan vacías. La misma regla está implementada en \path{avance_utils.py} (Python) y en \path{engine_cpp/etl.cpp} (C++), de modo que el análisis y los artefactos usan exactamente el mismo criterio.
 
 \input{resultados_avance/tabla_limpieza}
 
@@ -74,7 +74,7 @@ La normalización elimina 9\,360 variantes de caso y espaciado y descarta 6 etiq
 \end{figure}
 
 \section{Pipeline de hashing y cuantización binaria}
-El ETL en Rust (\path{etl_rust/src/main.rs}) recorre \path{movies.csv} y asigna a cada película un índice consecutivo; luego, para cada fila de \path{tags.csv}, normaliza la etiqueta, calcula \texttt{murmur3\_32(tag, semilla=0)} y enciende el bit $\text{hash} \bmod 2^{16}$ del vector de esa película:
+El ETL en C++ (\path{engine_cpp/etl.cpp}) recorre \path{movies.csv} y asigna a cada película un índice consecutivo; luego, para cada fila de \path{tags.csv}, normaliza la etiqueta, calcula \texttt{murmur3\_32(tag, semilla=0)} y enciende el bit $\text{hash} \bmod 2^{16}$ del vector de esa película:
 \begin{equation}
 b_{m,k} = \bigvee_{\tau \in T_m} \mathbf{1}\!\left[\operatorname{MurmurHash3}(\tau) \bmod d = k\right], \qquad d = 2^{16}.
 \end{equation}

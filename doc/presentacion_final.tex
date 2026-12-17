@@ -144,7 +144,7 @@
   \begin{center}
   \begin{tikzpicture}
     \node[stage] (a) {\textbf{MovieLens 32M}\\ 877 MB ratings\\ 72 MB tags};
-    \node[stage, right=0.42cm of a] (b) {\textbf{ETL Rust}\\ normaliza tags\\ MurmurHash3};
+    \node[stage, right=0.42cm of a] (b) {\textbf{ETL C++}\\ normaliza tags\\ MurmurHash3};
     \node[stage, right=0.42cm of b] (c) {\textbf{3 artefactos}\\ 684 MiB vectores\\ 250 MiB metadata};
     \node[stage, right=0.42cm of c] (d) {\textbf{Motor C++}\\ perfil + Hamming\\ top-30 por hilo};
     \node[stage, fill=accent!12, draw=accent!60, right=0.42cm of d] (e) {\textbf{Top-20}\\ híbrido + softmax\\ 20 de 30};

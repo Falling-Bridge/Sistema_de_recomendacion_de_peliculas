@@ -2,7 +2,7 @@
 
 Sistema de recomendación de contenido basado en los tags y ratings de MovieLens 32M. Cada película se codifica como un vector binario de $2^{16}$ bits con feature hashing (MurmurHash3) y el perfil del usuario se compara por distancia de Hamming. El muestreo probabilista sobre el top-30 aporta diversidad; los hiperparámetros fueron sintonizados empíricamente.
 
-**Entregables finales:** `informe_final.pdf` (11 páginas) y `presentacion_final.pdf` (14 láminas). Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
+**Entregables finales:** `doc/informe_final.pdf` (11 páginas) y `doc/presentacion_final.pdf` (14 láminas). Instrucciones de compilación, ejemplos y conjunto de datos de prueba en `readme.txt`.
 
 ## Arquitectura
 
@@ -54,8 +54,11 @@ La discusión crítica de estas compensaciones está en `informe_final.pdf`.
 
 ## Estructura
 
+- `serve.py`: recomendador interactivo (punto de entrada).
 - `avance_utils.py`: normalización compartida y generación de tablas/figuras.
-- `analisis_datos.py`, `benchmark_colisiones.py`, `sensibilidad_d.py`, `benchmark_velocidad.py`: experimentos del avance.
-- `evaluacion_final.py`, `benchmark_escalabilidad.py`, `popularidad_ranking.py`, `generar_tabla_temperatura.py`: experimentos finales.
-- `resultados_avance/`, `resultados_final/`: tablas (CSV/Markdown/LaTeX) y figuras generadas.
+- `l2h_hash.py`: hashing aprendido (PCAH/ITQ) para la rama L2H.
+- `engine_cpp/`: motor C++/OpenMP y ETL.
+- `scripts/`: experimentos y benchmarks (avance, final y L2H).
+- `doc/`: informe/presentaciones LaTeX y PDFs generados.
+- `resultados_avance/`, `resultados_final/`, `resultados_l2h/`: tablas (CSV/Markdown/LaTeX) y figuras generadas.
 - Repositorio: <https://github.com/Falling-Bridge/Sistema_de_recomendacion_de_peliculas>

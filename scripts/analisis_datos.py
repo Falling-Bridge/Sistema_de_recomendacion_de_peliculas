@@ -7,6 +7,13 @@ Lee ml-32m/ y deja las tablas y figuras en resultados_avance/. El muestreo de
 ratings se hace por bloques para no cargar los 32 millones de filas en memoria.
 """
 
+import sys
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt

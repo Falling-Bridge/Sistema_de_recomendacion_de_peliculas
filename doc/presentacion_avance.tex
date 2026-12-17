@@ -27,7 +27,7 @@
     \item Evaluación preliminar de la tasa de colisiones y benchmarking de memoria RAM. \alert{Completado}
 \end{enumerate}
 \vfill
-El código del avance está en \texttt{analisis\_datos.py}, \texttt{benchmark\_colisiones.py}, \texttt{avance\_utils.py} y \texttt{etl\_rust/}. El informe y las tablas se generan de forma automática.
+El código del avance está en \texttt{analisis\_datos.py}, \texttt{benchmark\_colisiones.py}, \texttt{avance\_utils.py} y \texttt{engine\_cpp/etl.cpp}. El informe y las tablas se generan de forma automática.
 \end{frame}
 
 \begin{frame}{1. Datos y limpieza de etiquetas}{MovieLens 32M}
@@ -58,7 +58,7 @@ Limpieza determinista: recortar, colapsar espacios y minúsculas; se descartan 6
     \item Guardar \texttt{movie\_vectors.bin} y \texttt{metadata.bin} en \texttt{artifacts/}.
 \end{enumerate}
 \vfill
-La misma normalización y la misma función de hash están implementadas en Rust (ETL) y en Python (benchmark); la implementación Python se validó contra vectores de prueba de MurmurHash3 x86\_32.
+La misma normalización y la misma función de hash están implementadas en C++ (ETL) y en Python (benchmark); la implementación Python se validó contra vectores de prueba de MurmurHash3 x86\_32.
 \end{frame}
 
 \begin{frame}{3. Colisiones}{Resultados sobre el vocabulario completo}

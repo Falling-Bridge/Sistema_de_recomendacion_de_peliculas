@@ -1,0 +1,323 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{Madrid}
+\usecolortheme{default}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\title[Sistema de recomendación]{Sistema de recomendación de películas\\basado en feature hashing y distancia de Hamming}
+\author{Presentación personal del proyecto}
+\date{}
+
+\setbeamertemplate{navigation symbols}{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Objetivo del sistema}
+  \begin{itemize}
+    \item Recomendar películas a un usuario a partir de su historial de calificaciones.
+    \item Representar tags de películas como vectores binarios de tamaño fijo.
+    \item Comparar el perfil del usuario con el catálogo usando \textbf{distancia de Hamming}.
+    \item Entregar un \textbf{top-20} de películas no vistas, con una mezcla de similitud y popularidad.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Idea central:} convertir texto (tags) en bits, y convertir gustos del usuario en un perfil binario comparable contra todo el catálogo.
+\end{frame}
+
+\begin{frame}{Datos usados}
+  \textbf{Dataset principal:} MovieLens 32M
+  \begin{itemize}
+    \item 32\,000\,204 calificaciones
+    \item 2\,000\,072 asignaciones de tags
+    \item 87\,585 películas
+    \item 200\,948 usuarios
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Archivos de entrada:}
+  \begin{itemize}
+    \item \texttt{movies.csv}: \texttt{movieId, title, genres}
+    \item \texttt{tags.csv}: \texttt{userId, movieId, tag, timestamp}
+    \item \texttt{ratings.csv}: \texttt{userId, movieId, rating, timestamp}
+  \end{itemize}
+
+  \vspace{0.2em}
+  También existe \texttt{datos\_prueba/} (150 películas, 490 tags, 500 ratings) para probar el pipeline completo.
+\end{frame}
+
+\begin{frame}{Arquitectura general}
+\centering
+\begin{tikzpicture}[
+  node distance=0.7cm,
+  box/.style={draw, rounded corners, align=center, minimum width=2.7cm, minimum height=1.1cm, fill=blue!5},
+  arrow/.style={-Latex, thick}
+]
+  \node[box] (csv) {CSV\\MovieLens};
+  \node[box, right=of csv] (etl) {ETL C++\\\texttt{engine\_cpp/etl.cpp}};
+  \node[box, right=of etl] (art) {Artefactos\\\texttt{.bin}};
+  \node[box, right=of art] (srv) {Python\\\texttt{serve.py}};
+  \node[box, right=of srv] (cpp) {Motor C++/OpenMP\\\texttt{hamming\_engine.cpp}};
+  \node[box, below=0.8cm of cpp] (out) {Top-20};
+
+  \draw[arrow] (csv) -- (etl);
+  \draw[arrow] (etl) -- (art);
+  \draw[arrow] (art) -- (srv);
+  \draw[arrow] (srv) -- (cpp);
+  \draw[arrow] (cpp) -- (out);
+\end{tikzpicture}
+
+\vspace{0.8em}
+\begin{itemize}
+  \item El ETL se ejecuta una vez para preparar datos.
+  \item Python carga artefactos y recibe el \texttt{userId}.
+  \item C++ hace el cálculo pesado de similitud en paralelo.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{ETL: qué genera}
+  El ETL (\texttt{engine\_cpp/etl.cpp}) produce tres archivos:
+
+  \begin{enumerate}
+    \item \textbf{\texttt{movie\_vectors.bin}}\\
+    Un vector binario de $2^{16}$ bits (8192 bytes) por película.
+    \item \textbf{\texttt{movie\_popcounts.bin}}\\
+    Un entero \texttt{uint16} por película: cuántos bits tiene encendidos.
+    \item \textbf{\texttt{metadata.bin}}\\
+    Estructura con:
+    \begin{itemize}
+      \item índice interno $\rightarrow$ \texttt{movieId} real,
+      \item títulos,
+      \item historial por usuario: lista de (\texttt{movie\_idx}, \texttt{rating}).
+    \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{ETL paso 1: catálogo y normalización de tags}
+  \textbf{1. Catálogo}
+  \begin{itemize}
+    \item Lee \texttt{movies.csv}.
+    \item Asigna a cada película un índice interno consecutivo (0, 1, 2, ...).
+    \item Guarda \texttt{movieId} y título.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{2. Normalización de tags}
+  \[
+    \texttt{"\ \ Sci-Fi\ \ "} \;\rightarrow\; \texttt{"sci-fi"}
+  \]
+  Regla:
+  \begin{itemize}
+    \item pasar a minúsculas,
+    \item colapsar espacios internos,
+    \item recortar bordes,
+    \item descartar tags vacíos.
+  \end{itemize}
+
+  Esto evita que variantes del mismo tag ocupen bits distintos.
+\end{frame}
+
+\begin{frame}{ETL paso 2: feature hashing (MurmurHash3)}
+  Para cada tag normalizado de una película:
+  \[
+    bit = \operatorname{MurmurHash3}(tag, seed=0) \bmod 2^{16}
+  \]
+
+  \begin{itemize}
+    \item Se enciende ese bit en el vector de la película.
+    \item El vector tiene dimensión fija: $d = 65\,536$ bits.
+    \item Distintos tags pueden colisionar en el mismo bit (feature hashing).
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Ejemplo conceptual:}
+  \begin{itemize}
+    \item \texttt{"cult film"} $\rightarrow$ bit 1024
+    \item \texttt{"dark comedy"} $\rightarrow$ bit 900
+    \item \texttt{"thriller"} $\rightarrow$ bit 65535
+  \end{itemize}
+
+  La película queda representada por un patrón de bits.
+\end{frame}
+
+\begin{frame}{ETL paso 3: historiales y popcount}
+  \textbf{Historiales de usuario}
+  \begin{itemize}
+    \item Lee \texttt{ratings.csv}.
+    \item Para cada rating guarda \texttt{(movie\_idx, rating)} dentro del usuario.
+    \item Si una película del rating no está en el catálogo, se ignora.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Popcount por película}
+  \begin{itemize}
+    \item Cuenta cuántos bits están encendidos en cada vector.
+    \item Se guarda en \texttt{movie\_popcounts.bin}.
+    \item Sirve para dos cosas:
+    \begin{itemize}
+      \item saltar películas sin tags ($popcount = 0$),
+      \item análisis de ocupación/colisiones.
+    \end{itemize}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Consulta: carga de artefactos en Python}
+  \texttt{serve.py} hace lo siguiente al iniciar:
+
+  \begin{itemize}
+    \item Deserializa \texttt{metadata.bin} (índices, títulos, historiales).
+    \item Abre \texttt{movie\_vectors.bin} con \texttt{np.memmap} (no copia todo a RAM).
+    \item Abre \texttt{movie\_popcounts.bin} con \texttt{np.memmap}.
+    \item Calcula un vector de popularidad normalizada por película:
+    \[
+      popnorm(m)=\frac{\log(1 + conteo(m))}{\log(1 + \max_m conteo(m))}
+    \]
+  \end{itemize}
+
+  \vspace{0.3em}
+  Luego pide un \texttt{userId} y llama al motor C++ por FFI (\texttt{ctypes}).
+\end{frame}
+
+\begin{frame}{Motor C++: 1) acumular preferencias del usuario}
+  Entrada del motor: historial del usuario como pares \((movie\_idx, rating)\).
+
+  \vspace{0.3em}
+  Para cada película vista se calcula un peso no lineal:
+  \[
+    w(r)=
+    \begin{cases}
+      (r-3)^{1.8} & \text{si } r>3\\
+      -(3-r)^{2.5} & \text{si } r<3\\
+      0 & \text{si } r=3
+    \end{cases}
+  \]
+
+  \begin{itemize}
+    \item Ratings altos empujan el perfil hacia esos tags.
+    \item Ratings bajos lo empujan en contra.
+    \item Rating 3 es neutro.
+  \end{itemize}
+
+  Se acumula en un arreglo de $65\,536$ floats: \texttt{acc[bit] += w(r)}.
+\end{frame}
+
+\begin{frame}{Motor C++: 2) binarización del perfil}
+  Después de acumular, se convierte el perfil a binario:
+
+  \[
+    perfil[bit] = 1 \quad \text{si } acc[bit] > 0, \qquad \text{si no } 0
+  \]
+
+  \begin{itemize}
+    \item El resultado es un vector de 1024 palabras de 64 bits.
+    \item Representa de forma compacta los gustos netos del usuario.
+    \item A la vez se marca qué películas ya vio el usuario, para no recomendarlas.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Importante:} las películas vistas se excluyen del ranking final.
+\end{frame}
+
+\begin{frame}{Motor C++: 3) distancia de Hamming y top-K}
+  Para cada película candidata:
+  \[
+    D_H(perfil, pelicula)=\sum_{w=0}^{1023} popcount64(perfil_w \oplus pelicula_w)
+  \]
+
+  \begin{itemize}
+    \item \texttt{XOR} detecta bits distintos.
+    \item \texttt{popcountll} cuenta diferencias.
+    \item Se recorre el catálogo en paralelo con OpenMP.
+    \item Se omiten: películas vistas y películas sin tags.
+    \item Cada hilo conserva un heap con los mejores \textbf{30} candidatos; luego se fusionan.
+  \end{itemize}
+
+  Esto evita ordenar las 87.585 películas completas.
+\end{frame}
+
+\begin{frame}{Motor C++: 4) score híbrido y muestreo}
+  Para cada candidato se calcula similitud:
+  \[
+    Sim_H = 1 - \frac{D_H}{2^{16}}
+  \]
+
+  Score final usado para ranking:
+  \[
+    score = Sim_H + \lambda \cdot popnorm, \qquad \lambda = 0.02
+  \]
+
+  Luego:
+  \begin{itemize}
+    \item se toma el segmento de candidatos (top-30, \texttt{slice\_start=0}),
+    \item se aplica softmax con temperatura $T=5\cdot10^{-4}$:
+    \[
+      p_i \propto \exp\left(\frac{score_i}{T}\right)
+    \]
+    \item se muestrean 20 películas \textbf{sin reemplazo},
+    \item se ordenan por probabilidad para mostrarlas.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Por qué este diseño}
+  \begin{itemize}
+    \item \textbf{Vector fijo de $2^{16}$ bits}: tamaño controlado y comparación rápida.
+    \item \textbf{Hamming}: simple y barata con instrucciones de bits.
+    \item \textbf{OpenMP}: paraleliza el escaneo del catálogo.
+    \item \textbf{Top-K por heap}: no hace falta ordenar todo el catálogo.
+    \item \textbf{Filtro de vistas/sin tags}: evita recomendaciones inválidas o inútiles.
+    \item \textbf{Popularidad $\lambda$}: mejora métricas de precisión en el dataset evaluado.
+    \item \textbf{Temperatura + muestreo}: introduce variación controlada en el top-20.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Rendimiento y memoria (MovieLens 32M)}
+  \textbf{Artefactos}
+  \begin{itemize}
+    \item \texttt{movie\_vectors.bin}: 684,26 MiB
+    \item \texttt{metadata.bin}: 249,56 MiB
+    \item \texttt{movie\_popcounts.bin}: 0,17 MiB
+  \end{itemize}
+
+  \vspace{0.3em}
+  \textbf{Consulta}
+  \begin{itemize}
+    \item Mediana: 29,75 ms
+    \item p95: 48,64 ms
+    \item Speedup vs versión naive: 3,33$\times$
+  \end{itemize}
+
+  \vspace{0.3em}
+  \textbf{Ejemplo real (userId 11958):}
+  \begin{itemize}
+    \item \#01 Fight Club (1999) | Prob: 12.25\% | Hamming: 6532
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Limitaciones y conclusión}
+  \textbf{Limitaciones}
+  \begin{itemize}
+    \item Solo usa tags/calificaciones: no considera descripción, actores, idioma, etc.
+    \item Si una película no tiene tags, no puede ser recomendada por contenido.
+    \item El hashing introduce colisiones (controladas por $d$).
+    \item La popularidad mejora precisión, pero puede reducir novedad/cobertura.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \textbf{Conclusión}
+  \begin{itemize}
+    \item El sistema convierte gustos en una representación binaria compacta.
+    \item Busca candidatos por similitud de Hamming de forma eficiente.
+    \item Combina contenido + popularidad para producir un top-20 interactivo.
+  \end{itemize}
+\end{frame}
+
+\end{document}

@@ -46,66 +46,66 @@ shutil.rmtree('artifacts', ignore_errors=True)"
 # --- Avance ---
 analisis:
 	@echo "Analizando MovieLens 32M y limpiando etiquetas..."
-	$(PYTHON3) analisis_datos.py
+	$(PYTHON3) scripts/analisis_datos.py
 
 benchmark:
 	@echo "Evaluando colisiones y memoria..."
-	$(PYTHON3) benchmark_colisiones.py
+	$(PYTHON3) scripts/benchmark_colisiones.py
 
 sensibilidad:
 	@echo "Midiendo sensibilidad al tamaño de d..."
-	$(PYTHON3) sensibilidad_d.py
+	$(PYTHON3) scripts/sensibilidad_d.py
 
 velocidad:
 	@echo "Midiendo latencia del motor de recomendación..."
-	$(PYTHON3) benchmark_velocidad.py
+	$(PYTHON3) scripts/benchmark_velocidad.py
 
 evaluacion:
 	@echo "Evaluando calidad, diversidad y ablaciones..."
-	$(PYTHON3) evaluacion_final.py
+	$(PYTHON3) scripts/evaluacion_final.py
 
 escalabilidad:
 	@echo "Midiendo escalabilidad y latencia..."
-	$(PYTHON3) benchmark_escalabilidad.py
+	$(PYTHON3) scripts/benchmark_escalabilidad.py
 
 speedup:
 	@echo "Compilando motor de referencia y comparando speedup..."
 	$(CXX) -O3 -march=native -shared -fPIC engine_cpp/hamming_engine_naive.cpp -o /tmp/libhamming_naive.so
-	$(PYTHON3) benchmark_velocidad.py --baseline /tmp/libhamming_naive.so --guardar
+	$(PYTHON3) scripts/benchmark_velocidad.py --baseline /tmp/libhamming_naive.so --guardar
 
 sintonizar:
 	@echo "Sintonizando hiperparámetros..."
-	$(PYTHON3) sintonizar.py
+	$(PYTHON3) scripts/sintonizar.py
 
 mejoras:
 	@echo "Evaluando mejoras derivadas del curso..."
-	$(PYTHON3) mejoras_hll_ci.py
-	$(PYTHON3) mejoras_lsh.py
-	$(PYTHON3) mejoras_popularidad_bandit.py
+	$(PYTHON3) scripts/mejoras_hll_ci.py
+	$(PYTHON3) scripts/mejoras_lsh.py
+	$(PYTHON3) scripts/mejoras_popularidad_bandit.py
 
 popularidad:
 	@echo "Evaluando popularidad en el ranking..."
-	$(PYTHON3) popularidad_ranking.py
+	$(PYTHON3) scripts/popularidad_ranking.py
 
 informe:
-	@echo "Generando informe_avance.pdf..."
-	pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
-	pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
+	@echo "Generando doc/informe_avance.pdf..."
+	cd doc && pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
+	cd doc && pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
 
 presentacion:
-	@echo "Generando presentacion_avance.pdf..."
-	pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
-	pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
+	@echo "Generando doc/presentacion_avance.pdf..."
+	cd doc && pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
+	cd doc && pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
 
 informe_final:
-	@echo "Generando informe_final.pdf..."
-	pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
-	pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
+	@echo "Generando doc/informe_final.pdf..."
+	cd doc && pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
+	cd doc && pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
 
 presentacion_final:
-	@echo "Generando presentacion_final.pdf..."
-	pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
-	pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
+	@echo "Generando doc/presentacion_final.pdf..."
+	cd doc && pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
+	cd doc && pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
 
 avance: analisis benchmark sensibilidad informe presentacion
 

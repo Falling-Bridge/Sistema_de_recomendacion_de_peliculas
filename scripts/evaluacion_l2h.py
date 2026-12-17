@@ -10,6 +10,14 @@ Uso:
   python3 evaluacion_l2h.py --data ml-32m --out resultados_l2h
 """
 from __future__ import annotations
+
+import sys
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 import argparse, json, os, struct, time, ctypes
 import numpy as np
 import pandas as pd

@@ -13,6 +13,13 @@ Etapas:
 Escribe resultados_final/tabla_sintonizacion_*.{csv,md,tex} y una figura.
 """
 
+import sys
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from pathlib import Path
 import os
 

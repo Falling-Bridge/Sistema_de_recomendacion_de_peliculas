@@ -8,6 +8,13 @@ densidad del perfil de usuario y memoria. Las mediciones usan los mismos tags
 normalizados y la misma función de hash que el ETL y el benchmark.
 """
 
+import sys
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 import math
 
 import numpy as np
