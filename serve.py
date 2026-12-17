@@ -172,6 +172,7 @@ def cargar_artefactos(artifacts_dir):
     num_bits = _resolver_num_bits(artifacts_dir)
     num_words = num_bits // 64
 
+    # memmap: lee vectores desde disco bajo demanda (no carga todo a RAM).
     movie_vectors = np.memmap(
         os.path.join(artifacts_dir, "movie_vectors.bin"),
         dtype=np.uint64,
@@ -215,6 +216,7 @@ def recomendar(
     out_dists = np.zeros(20, dtype=np.uint32)
     out_probs = np.zeros(20, dtype=np.float32)
 
+    # Semilla por defecto: permite variar el muestreo entre ejecuciones.
     if seed is None:
         seed = int(time.time() * 1000) & 0xFFFFFFFF
 

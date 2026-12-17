@@ -149,7 +149,7 @@ def aprender_pca(X: csr_matrix, n_bits: int):
     # en el espacio reducido cuando n_feats es grande.
     # Estrategia práctica: SVD sobre X (sin centrar) como relajación (PCAH/LSI),
     # que es estándar en L2H de texto y estable para matrices sparse.
-    u, s, vt = svds(X.astype(np.float64), k=n_bits)
+    u, s, vt = svds(X.astype(np.float64), k=n_bits)  # componentes principales top-k
     order = np.argsort(-s)
     s = s[order]
     vt = vt[order]
@@ -207,7 +207,7 @@ def itq(V: np.ndarray, n_iter: int = 50, seed: int = 42) -> tuple[np.ndarray, np
 def empaquetar_bits(bits: np.ndarray) -> np.ndarray:
     """Empaqueta bits {0,1} (n_movies, n_bits) a uint64 words (n_movies, n_words)."""
     n_movies, n_bits = bits.shape
-    assert n_bits % 64 == 0
+    assert n_bits % 64 == 0  # el motor C++ opera sobre palabras de 64 bits
     n_words = n_bits // 64
     packed = np.zeros((n_movies, n_words), dtype=np.uint64)
     for w in range(n_words):

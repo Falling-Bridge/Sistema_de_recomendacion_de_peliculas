@@ -52,6 +52,7 @@ inline void ofrecer_candidato(HeapCandidatos& heap, const Candidate& candidato) 
     if (es_mejor(candidato, heap.top())) { heap.pop(); heap.push(candidato); }
 }
 
+// Pondera ratings: positivos sobre 3, negativos bajo 3, neutro en 3.
 inline float weight_rating(float r) {
     if (r > 3.0f) return std::pow(r - 3.0f, 1.8f);
     if (r < 3.0f) return -std::pow(3.0f - r, 2.5f);
@@ -121,6 +122,7 @@ inline double dot_product(const std::vector<float>& acumulador, const uint64_t* 
     return dot;
 }
 
+// Recorre el catálogo en paralelo y conserva un top-K local por hilo.
 std::vector<Candidate> buscar_candidatos(
     const uint64_t* movie_vectors,
     const uint16_t* movie_popcounts,
@@ -133,6 +135,7 @@ std::vector<Candidate> buscar_candidatos(
     size_t num_bits,
     size_t num_words
 ) {
+    // Normalizador para mapear el dot product a una similitud estable.
     double norm = 0.0;
     for (float v : acumulador) norm += std::abs((double)v);
     if (norm == 0.0) norm = 1.0;
@@ -151,6 +154,7 @@ std::vector<Candidate> buscar_candidatos(
             double sim = 0.5 * (dot / norm + 1.0);
             if (sim < 0.0) sim = 0.0;
             if (sim > 1.0) sim = 1.0;
+            // Score híbrido: similitud de contenido + sesgo controlado por popularidad.
             double popularidad = (movie_popularity != nullptr) ? movie_popularity[m] : 0.0;
             double score = sim + static_cast<double>(popularity_weight) * popularidad;
             uint32_t distancia = hamming_distance(perfil_bin.data(), vec, num_words);
@@ -177,6 +181,7 @@ std::vector<Candidate> seleccionar_slice(const std::vector<Candidate>& candidato
     return std::vector<Candidate>(candidatos.begin() + slice_start, candidatos.begin() + top_n);
 }
 
+// Softmax estable sobre el score para convertir ranking en probabilidades.
 std::vector<double> calcular_probabilidades(const std::vector<Candidate>& slice, float temperature) {
     size_t n = slice.size();
     std::vector<double> logits(n);
@@ -188,6 +193,7 @@ std::vector<double> calcular_probabilidades(const std::vector<Candidate>& slice,
     return probs;
 }
 
+// Muestreo sin reemplazo para diversificar; luego reordena por probabilidad.
 std::vector<RankedResult> muestrear_y_ordenar(const std::vector<Candidate>& slice, const std::vector<double>& probs, uint32_t seed) {
     std::vector<double> pesos = probs; std::mt19937 rng(seed);
     std::vector<RankedResult> ranking;
@@ -197,7 +203,7 @@ std::vector<RankedResult> muestrear_y_ordenar(const std::vector<Candidate>& slic
         std::discrete_distribution<size_t> dist(pesos.begin(), pesos.end());
         size_t elegido = dist(rng);
         ranking.push_back({slice[elegido].movie_idx, slice[elegido].hamming_dist, static_cast<float>(probs[elegido])});
-        pesos[elegido] = 0.0;
+        pesos[elegido] = 0.0; // evita repetir el mismo ítem
     }
     std::sort(ranking.begin(), ranking.end(), [](const RankedResult& a, const RankedResult& b) {
         if (a.prob != b.prob) return a.prob > b.prob;
