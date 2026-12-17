@@ -47,3 +47,6 @@ verificacion_mejoras/
 *.nav
 *.snm
 *.synctex.gz
+# Artefactos L2H aprendidos (generados)
+artifacts_l2h/
+artifacts_l2h_prueba/

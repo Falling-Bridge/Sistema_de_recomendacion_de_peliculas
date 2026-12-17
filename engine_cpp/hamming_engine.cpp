@@ -1,12 +1,16 @@
 // Motor de recomendación basado en distancia de Hamming.
 //
 // Etapas de una consulta:
-//   1. Acumular los ratings del usuario en un vector de 2^16 floats.
+//   1. Acumular los ratings del usuario en un vector de num_bits floats.
 //   2. Binarizar el perfil (> 0 -> 1).
 //   3. Calcular la distancia de Hamming con OpenMP y conservar el top-30.
 //   4. Seleccionar el segmento de candidatos que se va a muestrear.
 //   5. Calcular probabilidades softmax con temperatura.
 //   6. Muestrear 20 candidatos sin reemplazo y ordenarlos.
+//
+// Soporta códigos binarios de longitud configurable (num_bits, múltiplo de 64).
+// Por defecto usa 65536 bits (feature hashing MurmurHash3). Para códigos L2H
+// aprendidos (ITQ/PCAH) se pasa el num_bits correspondiente.
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +19,7 @@
 #include <random>
 #include <vector>
 
-constexpr size_t NUM_BITS = 65536;
-constexpr size_t NUM_WORDS = NUM_BITS / 64;  // 1.024 palabras de 64 bits
+constexpr size_t DEFAULT_NUM_BITS = 65536;
 constexpr size_t TOP_K = 30;                 // candidatos que se conservan
 constexpr size_t SLICE_START = 0;            // sintonizado: muestrear desde el top-30 completo
 constexpr size_t NUM_RESULTS = 20;           // recomendaciones que se devuelven
@@ -31,10 +34,6 @@ struct RankedResult {
     uint32_t movie_idx;
     uint32_t hamming_dist;
     float prob;
-};
-
-struct alignas(64) PerfilBinario {
-    uint64_t words[NUM_WORDS] = {0};
 };
 
 // Orden "mejor primero": mayor score y, en empate, menor índice.
@@ -76,12 +75,13 @@ inline float weight_rating(float r) {
 }
 
 inline uint32_t hamming_distance(
-    const PerfilBinario& perfil,
-    const uint64_t* vector_pelicula
+    const uint64_t* perfil,
+    const uint64_t* vector_pelicula,
+    size_t num_words
 ) {
     uint32_t distancia = 0;
-    for (size_t w = 0; w < NUM_WORDS; ++w) {
-        distancia += __builtin_popcountll(perfil.words[w] ^ vector_pelicula[w]);
+    for (size_t w = 0; w < num_words; ++w) {
+        distancia += __builtin_popcountll(perfil[w] ^ vector_pelicula[w]);
     }
     return distancia;
 }
@@ -94,9 +94,11 @@ std::vector<float> acumular_preferencias(
     const float* watched_ratings,
     size_t num_watched,
     size_t num_movies,
+    size_t num_bits,
+    size_t num_words,
     std::vector<uint8_t>& vistas
 ) {
-    std::vector<float> acumulador(NUM_BITS, 0.0f);
+    std::vector<float> acumulador(num_bits, 0.0f);
     vistas.assign(num_movies, 0);
 
     for (size_t i = 0; i < num_watched; ++i) {
@@ -107,9 +109,9 @@ std::vector<float> acumular_preferencias(
         if (w == 0.0f) continue;
 
         const uint64_t* vector_pelicula =
-            movie_vectors + static_cast<size_t>(m_idx) * NUM_WORDS;
+            movie_vectors + static_cast<size_t>(m_idx) * num_words;
 
-        for (size_t word = 0; word < NUM_WORDS; ++word) {
+        for (size_t word = 0; word < num_words; ++word) {
             uint64_t bits = vector_pelicula[word];
             while (bits) {
                 int bit = __builtin_ctzll(bits);
@@ -123,17 +125,20 @@ std::vector<float> acumular_preferencias(
 }
 
 // 2. Binarizar el perfil: un bit queda encendido si su suma es > 0.
-PerfilBinario binarizar_perfil(const std::vector<float>& acumulador) {
-    PerfilBinario perfil;
+std::vector<uint64_t> binarizar_perfil(
+    const std::vector<float>& acumulador,
+    size_t num_words
+) {
+    std::vector<uint64_t> perfil(num_words, 0);
 
-    for (size_t word = 0; word < NUM_WORDS; ++word) {
+    for (size_t word = 0; word < num_words; ++word) {
         uint64_t packed = 0;
         for (size_t bit = 0; bit < 64; ++bit) {
             if (acumulador[word * 64 + bit] > 0.0f) {
                 packed |= (1ULL << bit);
             }
         }
-        perfil.words[word] = packed;
+        perfil[word] = packed;
     }
 
     return perfil;
@@ -146,9 +151,11 @@ std::vector<Candidate> buscar_candidatos(
     const uint16_t* movie_popcounts,
     const float* movie_popularity,
     size_t num_movies,
-    const PerfilBinario& perfil,
+    const std::vector<uint64_t>& perfil,
     const std::vector<uint8_t>& vistas,
-    float popularity_weight
+    float popularity_weight,
+    size_t num_bits,
+    size_t num_words
 ) {
     std::vector<HeapCandidatos> heaps_por_hilo;
 
@@ -162,9 +169,9 @@ std::vector<Candidate> buscar_candidatos(
             if (vistas[m] || movie_popcounts[m] == 0) continue;
 
             uint32_t distancia = hamming_distance(
-                perfil, movie_vectors + m * NUM_WORDS
+                perfil.data(), movie_vectors + m * num_words, num_words
             );
-            double similitud = 1.0 - static_cast<double>(distancia) / NUM_BITS;
+            double similitud = 1.0 - static_cast<double>(distancia) / static_cast<double>(num_bits);
             double popularidad =
                 (movie_popularity != nullptr) ? movie_popularity[m] : 0.0;
             double score =
@@ -278,9 +285,54 @@ std::vector<RankedResult> muestrear_y_ordenar(
     return ranking;
 }
 
+static void recommend_for_user_impl(
+    const uint64_t* movie_vectors,
+    const uint16_t* movie_popcounts,
+    const float* movie_popularity,
+    size_t num_movies,
+    const uint32_t* watched_indices,
+    const float* watched_ratings,
+    size_t num_watched,
+    float temperature,
+    float popularity_weight,
+    uint32_t seed,
+    uint32_t* out_top20_indices,
+    uint32_t* out_top20_dists,
+    float* out_top20_probs,
+    size_t num_bits
+) {
+    if (num_bits == 0) num_bits = DEFAULT_NUM_BITS;
+    size_t num_words = num_bits / 64;
+
+    std::vector<uint8_t> vistas;
+
+    auto acumulador = acumular_preferencias(
+        movie_vectors, watched_indices, watched_ratings,
+        num_watched, num_movies, num_bits, num_words, vistas
+    );
+    auto perfil = binarizar_perfil(acumulador, num_words);
+    auto candidatos = buscar_candidatos(
+        movie_vectors, movie_popcounts, movie_popularity,
+        num_movies, perfil, vistas, popularity_weight, num_bits, num_words
+    );
+    auto slice = seleccionar_slice(candidatos);
+    if (slice.empty()) return;
+
+    auto probs = calcular_probabilidades(slice, temperature);
+    auto ranking = muestrear_y_ordenar(slice, probs, seed);
+
+    const size_t n_write = std::min(NUM_RESULTS, ranking.size());
+    for (size_t k = 0; k < n_write; ++k) {
+        out_top20_indices[k] = ranking[k].movie_idx;
+        out_top20_dists[k] = ranking[k].hamming_dist;
+        out_top20_probs[k] = ranking[k].prob;
+    }
+}
+
 // Punto de entrada FFI para Python.
 extern "C" {
 
+// Versión original (compatibilidad): asume códigos de 65536 bits.
 void recommend_for_user(
     const uint64_t* movie_vectors,
     const uint16_t* movie_popcounts,
@@ -296,29 +348,37 @@ void recommend_for_user(
     uint32_t* out_top20_dists,
     float* out_top20_probs
 ) {
-    std::vector<uint8_t> vistas;
-
-    auto acumulador = acumular_preferencias(
-        movie_vectors, watched_indices, watched_ratings,
-        num_watched, num_movies, vistas
+    recommend_for_user_impl(
+        movie_vectors, movie_popcounts, movie_popularity, num_movies,
+        watched_indices, watched_ratings, num_watched, temperature,
+        popularity_weight, seed, out_top20_indices, out_top20_dists,
+        out_top20_probs, DEFAULT_NUM_BITS
     );
-    auto perfil = binarizar_perfil(acumulador);
-    auto candidatos = buscar_candidatos(
-        movie_vectors, movie_popcounts, movie_popularity,
-        num_movies, perfil, vistas, popularity_weight
+}
+
+// Versión L2H: permite indicar num_bits (p. ej. 256 para códigos ITQ aprendidos).
+void recommend_for_user_nb(
+    const uint64_t* movie_vectors,
+    const uint16_t* movie_popcounts,
+    const float* movie_popularity,
+    size_t num_movies,
+    const uint32_t* watched_indices,
+    const float* watched_ratings,
+    size_t num_watched,
+    float temperature,
+    float popularity_weight,
+    uint32_t seed,
+    uint32_t* out_top20_indices,
+    uint32_t* out_top20_dists,
+    float* out_top20_probs,
+    size_t num_bits
+) {
+    recommend_for_user_impl(
+        movie_vectors, movie_popcounts, movie_popularity, num_movies,
+        watched_indices, watched_ratings, num_watched, temperature,
+        popularity_weight, seed, out_top20_indices, out_top20_dists,
+        out_top20_probs, num_bits
     );
-    auto slice = seleccionar_slice(candidatos);
-    if (slice.empty()) return;
-
-    auto probs = calcular_probabilidades(slice, temperature);
-    auto ranking = muestrear_y_ordenar(slice, probs, seed);
-
-    const size_t n_write = std::min(NUM_RESULTS, ranking.size());
-    for (size_t k = 0; k < n_write; ++k) {
-        out_top20_indices[k] = ranking[k].movie_idx;
-        out_top20_dists[k] = ranking[k].hamming_dist;
-        out_top20_probs[k] = ranking[k].prob;
-    }
 }
 
 }  // extern "C"

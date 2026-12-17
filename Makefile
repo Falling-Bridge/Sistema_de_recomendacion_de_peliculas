@@ -113,3 +113,21 @@ final: evaluacion escalabilidad speedup informe_final presentacion_final
 
 
 #cambiar la ruta de python para que funcione general
+
+
+# --- L2H (Learning to Hash) - rama l2h-aprender-hash ---
+# Aprende la función hash desde los tags (PCAH/ITQ) según Luo et al.,
+# "Learning to Hash for Recommendation: A Survey" (arXiv:2412.03875).
+L2H_BITS ?= 256
+L2H_METHOD ?= itq
+L2H_DATA ?= $(DATA_DIR)
+L2H_OUT ?= artifacts_l2h
+
+l2h:
+	$(PYTHON) l2h_hash.py --data $(L2H_DATA) --out $(L2H_OUT) --bits $(L2H_BITS) --method $(L2H_METHOD)
+
+l2h_test:
+	$(PYTHON) l2h_hash.py --data datos_prueba --out artifacts_l2h_prueba --bits 64 --method itq --min-df 1
+
+run_l2h: $(ENGINE_LIB)
+	ARTIFACTS_DIR=$(L2H_OUT) NUM_BITS=$(L2H_BITS) HAMMING_LIB=./$(ENGINE_LIB) $(PYTHON) serve.py

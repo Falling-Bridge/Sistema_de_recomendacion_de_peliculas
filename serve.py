@@ -5,16 +5,32 @@ muestra el top-20 para el userId que se ingrese.
 """
 
 import ctypes
+import json
 import os
 import struct
 import time
 
 import numpy as np
 
-NUM_BITS = 2**16
-NUM_WORDS = NUM_BITS // 64
-TEMPERATURE = 0.0005  # Sintonizada: Sim_H = 1 - (D_H / 2^16); d*T = 32.768
+DEFAULT_NUM_BITS = 2**16
+TEMPERATURE = 0.0005  # Sintonizada para d=2^16: Sim_H = 1 - (D_H / 2^16); d*T = 32.768
 POPULARITY_WEIGHT = 0.02  # lambda en score = Sim_H + lambda * popnorm (validado)
+
+
+def _resolver_num_bits(artifacts_dir: str) -> int:
+    """Determina la dimensión de los códigos binarios.
+
+    Prioridad: variable de entorno NUM_BITS > l2h_manifest.json > default 2^16.
+    Permite usar artefactos L2H aprendidos (p. ej. 256 bits) con el mismo motor.
+    """
+    env = os.environ.get("NUM_BITS")
+    if env:
+        return int(env)
+    manifest = os.path.join(artifacts_dir, "l2h_manifest.json")
+    if os.path.exists(manifest):
+        with open(manifest, encoding="utf-8") as f:
+            return int(json.load(f)["num_bits"])
+    return DEFAULT_NUM_BITS
 
 # HAMMING_LIB permite al microbenchmark comparar dos versiones del motor.
 lib_name = os.environ.get(
@@ -24,22 +40,43 @@ lib_name = os.environ.get(
 
 def configurar_argtypes(biblioteca):
     """Declara los tipos de la función C++ recommend_for_user."""
+    # Firma original (13 args, num_bits=65536 implícito) para compatibilidad.
     biblioteca.recommend_for_user.argtypes = [
-        ctypes.POINTER(ctypes.c_uint64),  # movie_vectors
-        ctypes.POINTER(ctypes.c_uint16),  # movie_popcounts
-        ctypes.POINTER(ctypes.c_float),   # movie_popularity (NULL si no se usa)
-        ctypes.c_size_t,                  # num_movies
-        ctypes.POINTER(ctypes.c_uint32),  # watched_indices
-        ctypes.POINTER(ctypes.c_float),   # watched_ratings
-        ctypes.c_size_t,                  # num_watched
-        ctypes.c_float,                   # temperature
-        ctypes.c_float,                   # popularity_weight
-        ctypes.c_uint32,                  # seed
-        ctypes.POINTER(ctypes.c_uint32),  # out_top20_indices
-        ctypes.POINTER(ctypes.c_uint32),  # out_top20_dists
-        ctypes.POINTER(ctypes.c_float),   # out_top20_probs
+        ctypes.POINTER(ctypes.c_uint64),
+        ctypes.POINTER(ctypes.c_uint16),
+        ctypes.POINTER(ctypes.c_float),
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_float),
+        ctypes.c_size_t,
+        ctypes.c_float,
+        ctypes.c_float,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_float),
     ]
     biblioteca.recommend_for_user.restype = None
+
+    # Firma extendida L2H (14 args): acepta num_bits para códigos aprendidos.
+    if hasattr(biblioteca, "recommend_for_user_nb"):
+        biblioteca.recommend_for_user_nb.argtypes = [
+            ctypes.POINTER(ctypes.c_uint64),  # movie_vectors
+            ctypes.POINTER(ctypes.c_uint16),  # movie_popcounts
+            ctypes.POINTER(ctypes.c_float),   # movie_popularity (NULL si no se usa)
+            ctypes.c_size_t,                  # num_movies
+            ctypes.POINTER(ctypes.c_uint32),  # watched_indices
+            ctypes.POINTER(ctypes.c_float),   # watched_ratings
+            ctypes.c_size_t,                  # num_watched
+            ctypes.c_float,                   # temperature
+            ctypes.c_float,                   # popularity_weight
+            ctypes.c_uint32,                  # seed
+            ctypes.POINTER(ctypes.c_uint32),  # out_top20_indices
+            ctypes.POINTER(ctypes.c_uint32),  # out_top20_dists
+            ctypes.POINTER(ctypes.c_float),   # out_top20_probs
+            ctypes.c_size_t,                  # num_bits (0 => 65536)
+        ]
+        biblioteca.recommend_for_user_nb.restype = None
     return biblioteca
 
 
@@ -132,12 +169,14 @@ def cargar_artefactos(artifacts_dir):
         os.path.join(artifacts_dir, "metadata.bin")
     )
     num_movies = len(idx_to_movie_id)
+    num_bits = _resolver_num_bits(artifacts_dir)
+    num_words = num_bits // 64
 
     movie_vectors = np.memmap(
         os.path.join(artifacts_dir, "movie_vectors.bin"),
         dtype=np.uint64,
         mode="r",
-        shape=(num_movies, NUM_WORDS),
+        shape=(num_movies, num_words),
     )
     movie_popcounts = np.memmap(
         os.path.join(artifacts_dir, "movie_popcounts.bin"),
@@ -153,6 +192,7 @@ def cargar_artefactos(artifacts_dir):
         movie_vectors,
         movie_popcounts,
         movie_popularity,
+        num_bits,
     )
 
 
@@ -163,6 +203,7 @@ def recomendar(
     movie_vectors,
     movie_popcounts,
     movie_popularity,
+    num_bits=DEFAULT_NUM_BITS,
     seed=None,
 ):
     """Devuelve (índices, distancias, probabilidades) del top-20 del usuario."""
@@ -177,7 +218,11 @@ def recomendar(
     if seed is None:
         seed = int(time.time() * 1000) & 0xFFFFFFFF
 
-    lib.recommend_for_user(
+    # Escala temperatura para mantener d*T constante cuando cambia num_bits.
+    temperature = TEMPERATURE * (DEFAULT_NUM_BITS / float(num_bits))
+
+    fn = getattr(lib, "recommend_for_user_nb", lib.recommend_for_user)
+    args = [
         _puntero(movie_vectors, ctypes.c_uint64),
         _puntero(movie_popcounts, ctypes.c_uint16),
         _puntero(movie_popularity, ctypes.c_float),
@@ -185,13 +230,16 @@ def recomendar(
         _puntero(watched_idx, ctypes.c_uint32),
         _puntero(watched_rat, ctypes.c_float),
         len(watched_idx),
-        ctypes.c_float(TEMPERATURE),
+        ctypes.c_float(temperature),
         ctypes.c_float(POPULARITY_WEIGHT),
         ctypes.c_uint32(seed),
         _puntero(out_indices, ctypes.c_uint32),
         _puntero(out_dists, ctypes.c_uint32),
         _puntero(out_probs, ctypes.c_float),
-    )
+    ]
+    if fn is getattr(lib, "recommend_for_user_nb", None):
+        args.append(ctypes.c_size_t(int(num_bits)))
+    fn(*args)
     return out_indices, out_dists, out_probs
 
 
@@ -219,11 +267,12 @@ def main():
         movie_vectors,
         movie_popcounts,
         movie_popularity,
+        num_bits,
     ) = cargar_artefactos(artifacts_dir)
 
     print(
         f"Sistema listo en {(time.perf_counter() - t_load) * 1000:.2f} ms "
-        f"({len(movie_popcounts)} películas)."
+        f"({len(movie_popcounts)} películas, num_bits={num_bits})."
     )
 
     while True:
@@ -248,6 +297,7 @@ def main():
             movie_vectors,
             movie_popcounts,
             movie_popularity,
+            num_bits=num_bits,
         )
         imprimir_recomendaciones(out_indices, out_dists, out_probs, movie_titles)
 
