@@ -122,9 +122,12 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
     T = 5e-4 (d*T = 32.768), slice_start = 0 (top-30 completo),
     w(r) = (r-3)^1.8 / -(3-r)^2.5, lambda = 0.02 para el termino de
     popularidad: score(m) = Sim_H(m) + lambda * log1p(pop_m)/log1p(max_pop).
-  La configuracion inicial con recorte [10,30] no mejoro cobertura en el
-  barrido, por lo que se descarto; la diversidad proviene del muestreo
-  estocastico sobre 30 candidatos. El termino de popularidad se valido en
-  muestra independiente (P@20 3.54 -> 7.04 %, nDCG 5.17 -> 9.89 %, frente a
-  6.67 % / 8.65 % del baseline popular).
+
+  Extension L2H (rama l2h-aprender-hash, paper arXiv:2412.03875): la funcion
+  hash puede aprenderse desde los tags (PCAH/ITQ, two-stage) en vez de
+  MurmurHash aleatorio. Genera artefactos compatibles (mismo formato):
+      python3 l2h_hash.py --data ml-32m --out artifacts_l2h_512 --bits 512 --method pcah
+      ARTIFACTS_DIR=artifacts_l2h_512 NUM_BITS=512 python3 serve.py
+  (make l2h / make l2h_test / make run_l2h). El motor C++ acepta num_bits
+  variable y usa scoring continuo (dot product) para codigos densos.
 ================================================================================
