@@ -87,6 +87,35 @@ def recall_at_k(X, bits, queries, k):
     return float(np.mean(recalls)), float(np.std(recalls))
 
 
+def ndcg_at_k(X, bits, queries, k):
+    # NDCG@K (paper Eq. 32): usa relevancia binaria basada en vecinos reales (ground truth).
+    packed = empaquetar_bits(bits)
+    n = packed.shape[0]
+    n_words = packed.shape[1]
+    ndcgs = []
+    for q in queries:
+        scores = (X @ X[q].T).toarray().ravel()
+        scores[q] = -1
+        kk = min(k, len(scores) - 1)
+        gt = set(np.argpartition(-scores, kk)[:kk])
+        dist = np.zeros(n, dtype=np.uint32)
+        qv = packed[q]
+        for w in range(n_words):
+            x = np.bitwise_xor(packed[:, w], qv[w])
+            dist += np.unpackbits(x.view(np.uint8)).reshape(n, 64).sum(axis=1).astype(np.uint32)
+        dist[q] = 2**32 - 1
+        pred = np.argpartition(dist, kk)[:kk]
+        # ordenar pred por distancia
+        pred = pred[np.argsort(dist[pred])]
+        dcg = 0.0
+        for rank, item in enumerate(pred, start=1):
+            rel = 1.0 if int(item) in gt else 0.0
+            dcg += (2**rel - 1) / np.log2(rank + 1)
+        idcg = sum(1.0 / np.log2(r + 1) for r in range(1, kk + 1))
+        ndcgs.append(dcg / idcg if idcg > 0 else 0.0)
+    return float(np.mean(ndcgs)), float(np.std(ndcgs))
+
+
 def eval_method(name, X, bits, queries, ks):
     row = {"metodo": name, "n_bits": int(bits.shape[1]),
            "densidad_media": float(bits.mean()),
@@ -95,6 +124,9 @@ def eval_method(name, X, bits, queries, ks):
         m, s = recall_at_k(X, bits, queries, k)
         row[f"recall@{k}"] = m
         row[f"recall@{k}_std"] = s
+        n, ns = ndcg_at_k(X, bits, queries, k)
+        row[f"ndcg@{k}"] = n
+        row[f"ndcg@{k}_std"] = ns
     return row
 
 
@@ -194,7 +226,8 @@ def _guardar(args, info, rows, queries, elapsed=None):
     import csv
     os.makedirs(args.out, exist_ok=True)
     cols = ["metodo","tipo","n_bits","tiempo_build_s","densidad_media","bits_encendidos_medio",
-            "recall@10","recall@10_std","recall@20","recall@20_std","recall@50","recall@50_std"]
+            "recall@10","recall@10_std","recall@20","recall@20_std","recall@50","recall@50_std",
+            "ndcg@10","ndcg@10_std","ndcg@20","ndcg@20_std","ndcg@50","ndcg@50_std"]
     csv_path = os.path.join(args.out, "comparacion_l2h.csv")
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols)

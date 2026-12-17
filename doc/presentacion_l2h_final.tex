@@ -55,13 +55,14 @@
       Subconjunto de prueba: 150 películas / 490 tags / 500 ratings.
     \end{column}
     \begin{column}{0.48\textwidth}
-      \textbf{Métricas}
+      \textbf{Métricas (según paper, Sec. 4.1)}
       \begin{itemize}
-        \item \textbf{Calidad de hash}: recall@$k$ (vecinos por Hamming vs. top-$k$ por coseno TF-IDF), $k\in\{10,20,50\}$.
-        \item \textbf{Build}: tiempo offline de construcción/aprendizaje (s).
-        \item \textbf{Latencia}: mediana/p95 de recomendación end-to-end (ms).
-        \item \textbf{Memoria}: tamaño de vectores + popcounts en servicio (MB).
+        \item \textbf{Recall@K}: proporción de ítems relevantes recuperados en top-$K$ (Eq. 30).
+        \item \textbf{NDCG@K}: ganancia acumulada descontada normalizada por posición (Eq. 32).
+        \item Otras del survey: AP/MAP, MRR, AUC, HR, Accuracy.
+        \item \textbf{Eficiencia}: tiempo de build (s), latencia mediana/p95 (ms), memoria serving (MB).
       \end{itemize}
+      \small Aquí $K\in\{10,20,50\}$; relevante = vecino top-$K$ por coseno TF-IDF.
     \end{column}
   \end{columns}
 \end{frame}
@@ -149,7 +150,7 @@
 
 \begin{frame}{Evaluación experimental: calidad}
   \small
-  MovieLens 32M, 200 consultas, ground truth: top-$k$ por coseno TF-IDF. Métrica: recall@$k$.
+  MovieLens 32M, 200 consultas, ground truth: top-$k$ por coseno TF-IDF. Métricas del paper: Recall@K y NDCG@K.
   \begin{center}
   \begin{tabular}{lrrrrrr}
     \toprule
@@ -171,7 +172,7 @@
   \end{center}
 
   \vspace{0.1em}
-  \small A 256 bits, PCAH logra \textbf{2.65$\times$} el recall@20 de MurmurHash con el mismo presupuesto.
+  \small A 256 bits (100 consultas): \textbf{NDCG@20} = 0.105 (MurmurHash), 0.270 (PCAH), 0.211 (ITQ); misma tendencia que Recall@K.
 \end{frame}
 
 \begin{frame}{Evaluación experimental: latencia y memoria}
