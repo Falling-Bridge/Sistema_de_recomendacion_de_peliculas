@@ -14,7 +14,7 @@ import numpy as np
 
 DEFAULT_NUM_BITS = 2**16
 TEMPERATURE = 0.0005  # Sintonizada para d=2^16: Sim_H = 1 - (D_H / 2^16); d*T = 32.768
-POPULARITY_WEIGHT = 0.02  # lambda en score = Sim_H + lambda * popnorm (validado)
+POPULARITY_WEIGHT = 0.1  # lambda en score = sim + lambda * popnorm (sintonizado)
 
 
 def _resolver_num_bits(artifacts_dir: str) -> int:

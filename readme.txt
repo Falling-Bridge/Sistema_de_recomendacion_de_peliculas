@@ -120,7 +120,7 @@ d = 2^16 bits) y busqueda por distancia de Hamming. Consta de tres capas:
 
   Hiperparametros sintonizados (ver make sintonizar y make popularidad):
     T = 5e-4 (d*T = 32.768), slice_start = 0 (top-30 completo),
-    w(r) = (r-3)^1.8 / -(3-r)^2.5, lambda = 0.02 para el termino de
+    w(r) = (r-3)^1.8 / -(3-r)^2.5, lambda = 0.1 para el termino de
     popularidad: score(m) = Sim_H(m) + lambda * log1p(pop_m)/log1p(max_pop).
 
   Extension L2H (rama l2h-aprender-hash, paper arXiv:2412.03875): la funcion
