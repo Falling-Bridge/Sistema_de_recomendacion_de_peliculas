@@ -37,6 +37,7 @@ import os
 import struct
 import time
 from collections import Counter
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -50,119 +51,254 @@ def normalizar_tag(tag: str) -> str:
     return " ".join(tag.lower().strip().split())
 
 
+@dataclass
+class MovieCatalog:
+    """Catálogo de películas y mapeo movieId -> índice interno."""
+
+    movie_ids: np.ndarray
+    titles: list[str]
+    id_to_idx: dict[int, int]
+
+
+class TagCorpus:
+    """Carga y vectoriza tags de MovieLens como matriz TF-IDF sparse."""
+
+    @staticmethod
+    def leer_catalogo(data_dir: str) -> MovieCatalog:
+        """Lee movies.csv y devuelve el catálogo indexado."""
+        movie_ids = []
+        titles = []
+        id_to_idx = {}
+        with open(os.path.join(data_dir, "movies.csv"), newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                mid = int(row["movieId"])
+                id_to_idx[mid] = len(movie_ids)
+                movie_ids.append(mid)
+                titles.append(row["title"])
+        return MovieCatalog(np.array(movie_ids, dtype=np.uint32), titles, id_to_idx)
+
+    @staticmethod
+    def construir_matriz_tags(data_dir: str, id_to_idx: dict, min_df: int = 2):
+        """Construye matriz TF-IDF sparse (num_movies x vocab) desde tags.csv.
+
+        Solo incluye tags normalizados no vacíos que aparecen en al menos min_df
+        películas (reduce ruido/typos) y que pertenecen a películas del catálogo.
+        """
+        # Conteo por (película, tag) y document frequency por tag.
+        movie_tag_counts: dict[int, Counter] = {}
+        df: Counter = Counter()
+        n_rows = 0
+
+        with open(os.path.join(data_dir, "tags.csv"), newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                mid = int(row["movieId"])
+                idx = id_to_idx.get(mid)
+                if idx is None:
+                    continue
+                tag = normalizar_tag(row.get("tag", ""))
+                if not tag:
+                    continue
+                bucket = movie_tag_counts.setdefault(idx, Counter())
+                if bucket[tag] == 0:
+                    df[tag] += 1
+                bucket[tag] += 1
+                n_rows += 1
+
+        vocab = sorted([t for t, c in df.items() if c >= min_df])
+        tag_to_col = {t: j for j, t in enumerate(vocab)}
+
+        rows, cols, vals = [], [], []
+        for idx, counts in movie_tag_counts.items():
+            for tag, tf in counts.items():
+                j = tag_to_col.get(tag)
+                if j is None:
+                    continue
+                # TF-IDF suave: tf * log(N / df)
+                idf = np.log((len(id_to_idx) + 1) / (df[tag] + 1)) + 1.0
+                rows.append(idx)
+                cols.append(j)
+                vals.append(float(tf) * float(idf))
+
+        n_movies = len(id_to_idx)
+        X = csr_matrix((vals, (rows, cols)), shape=(n_movies, len(vocab)), dtype=np.float32)
+
+        # Normalizar L2 por película para que la similitud coseno sea estable.
+        norms = np.sqrt(X.multiply(X).sum(axis=1)).A1
+        norms[norms == 0] = 1.0
+        X = X.multiply(1.0 / norms[:, None]).tocsr()
+
+        info = {
+            "tags_rows": n_rows,
+            "vocab_size": len(vocab),
+            "movies_with_tags": int((np.diff(X.indptr) > 0).sum()),
+            "min_df": min_df,
+        }
+        return X, vocab, info
+
+
 def leer_catalogo(data_dir: str):
-    """Lee movies.csv y devuelve (movie_ids, titles, id_to_idx)."""
-    movie_ids = []
-    titles = []
-    id_to_idx = {}
-    with open(os.path.join(data_dir, "movies.csv"), newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            mid = int(row["movieId"])
-            id_to_idx[mid] = len(movie_ids)
-            movie_ids.append(mid)
-            titles.append(row["title"])
-    return np.array(movie_ids, dtype=np.uint32), titles, id_to_idx
+    """Wrapper compatible: devuelve (movie_ids, titles, id_to_idx)."""
+    catalogo = TagCorpus.leer_catalogo(data_dir)
+    return catalogo.movie_ids, catalogo.titles, catalogo.id_to_idx
 
 
 def construir_matriz_tags(data_dir: str, id_to_idx: dict, min_df: int = 2):
-    """Construye matriz TF-IDF sparse (num_movies x vocab) desde tags.csv.
+    """Wrapper compatible para construir la matriz TF-IDF."""
+    return TagCorpus.construir_matriz_tags(data_dir, id_to_idx, min_df=min_df)
 
-    Solo incluye tags normalizados no vacíos que aparecen en al menos min_df
-    películas (reduce ruido/typos) y que pertenecen a películas del catálogo.
-    """
-    # Conteo por (película, tag) y document frequency por tag.
-    movie_tag_counts: dict[int, Counter] = {}
-    df: Counter = Counter()
-    n_rows = 0
 
-    with open(os.path.join(data_dir, "tags.csv"), newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            mid = int(row["movieId"])
-            idx = id_to_idx.get(mid)
-            if idx is None:
-                continue
-            tag = normalizar_tag(row.get("tag", ""))
-            if not tag:
-                continue
-            bucket = movie_tag_counts.setdefault(idx, Counter())
-            if bucket[tag] == 0:
-                df[tag] += 1
-            bucket[tag] += 1
-            n_rows += 1
+# ------------------------- modelo L2H -------------------------
 
-    vocab = sorted([t for t, c in df.items() if c >= min_df])
-    tag_to_col = {t: j for j, t in enumerate(vocab)}
+class L2HModel:
+    """Modelo L2H de dos etapas (PCA + cuantización) para códigos binarios."""
 
-    rows, cols, vals = [], [], []
-    for idx, counts in movie_tag_counts.items():
+    def __init__(self, mu, W, R, mu_v, method: str, n_bits: int, vocab: list[str], min_df: int = 2):
+        self.mu = mu
+        self.W = W
+        self.R = R
+        self.mu_v = mu_v
+        self.method = method
+        self.n_bits = int(n_bits)
+        self.vocab = list(vocab)
+        self.min_df = int(min_df)
+        self.tag_to_col = {t: j for j, t in enumerate(self.vocab)}
+
+    @classmethod
+    def fit(
+        cls,
+        X: csr_matrix,
+        vocab: list[str],
+        n_bits: int,
+        method: str = "itq",
+        itq_iters: int = 50,
+        seed: int = 42,
+        min_df: int = 2,
+    ) -> tuple["L2HModel", np.ndarray, np.ndarray]:
+        """Entrena el modelo y retorna (modelo, códigos_continuos, bits)."""
+        mu, W, V, mu_v = cls._aprender_pca(X, n_bits)
+        if method == "itq":
+            bits, R = cls._itq(V, n_iter=itq_iters, seed=seed)
+        else:
+            bits = (V >= 0).astype(np.uint8)
+            R = np.eye(n_bits, dtype=np.float32)
+        model = cls(mu=mu, W=W, R=R, mu_v=mu_v, method=method, n_bits=n_bits, vocab=vocab, min_df=min_df)
+        return model, V, bits
+
+    @staticmethod
+    def _aprender_pca(X: csr_matrix, n_bits: int):
+        """Relajación (etapa 1): proyección PCA aprendida desde datos."""
+        n_movies, n_feats = X.shape
+        if n_bits >= min(n_movies, n_feats):
+            raise ValueError(
+                f"n_bits={n_bits} debe ser menor que min(n_movies, n_feats)="
+                f"{min(n_movies, n_feats)}"
+            )
+
+        # Media en espacio denso de dimensión n_feats (vocab es moderado).
+        mu = np.asarray(X.mean(axis=0)).ravel().astype(np.float64)
+
+        # Estrategia práctica: SVD sobre X (sin centrar) como relajación (PCAH/LSI),
+        # que es estándar en L2H de texto y estable para matrices sparse.
+        u, s, vt = svds(X.astype(np.float64), k=n_bits)  # componentes principales top-k
+        order = np.argsort(-s)
+        s = s[order]
+        vt = vt[order]
+        u = u[:, order]
+
+        W = vt.T.astype(np.float32)                 # (vocab, n_bits)
+        V = (u * s).astype(np.float32)              # (n_movies, n_bits) códigos continuos
+        # Recalcular V como X @ W para consistencia numérica.
+        V = (X @ W).astype(np.float32)
+        # Centrar V para ITQ/PCAH (media cero por bit).
+        mu_v = V.mean(axis=0, keepdims=True)
+        V = V - mu_v
+        return mu.astype(np.float32), W, V, mu_v.astype(np.float32)
+
+    @staticmethod
+    def _itq(V: np.ndarray, n_iter: int = 50, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
+        """ITQ: aprende rotación R que minimiza la pérdida de cuantización."""
+        rng = np.random.default_rng(seed)
+        n, k = V.shape
+        # Rotación inicial ortogonal aleatoria.
+        Q, _ = np.linalg.qr(rng.standard_normal((k, k)))
+        R = Q.astype(np.float64)
+
+        V64 = V.astype(np.float64)
+        B = np.zeros((n, k), dtype=np.float64)
+
+        for _ in range(n_iter):
+            # Paso 1: fijar R, actualizar B.
+            Vr = V64 @ R
+            B_new = np.ones_like(Vr)
+            B_new[Vr < 0] = -1.0
+
+            # Paso 2: fijar B, actualizar R (Orthogonal Procrustes).
+            U, _, Vt = np.linalg.svd(B_new.T @ V64)
+            R = (U @ Vt).T
+            B = B_new
+
+        # Código binario final {0,1}.
+        Vr = V64 @ R
+        bits = (Vr >= 0).astype(np.uint8)
+        return bits, R.astype(np.float32)
+
+    def encode_matrix(self, X: csr_matrix) -> np.ndarray:
+        """Proyecta una matriz TF-IDF al espacio binario aprendido."""
+        V = (X @ self.W).astype(np.float32) - self.mu_v
+        Vr = V @ self.R
+        return (Vr >= 0).astype(np.uint8)
+
+    def encode_tags(self, tags: list[str]) -> np.ndarray:
+        """Hashea una lista de tags (ítem nuevo) al código binario aprendido."""
+        counts = Counter(normalizar_tag(t) for t in tags if normalizar_tag(t))
+        vec = np.zeros((1, len(self.vocab)), dtype=np.float32)
         for tag, tf in counts.items():
-            j = tag_to_col.get(tag)
-            if j is None:
-                continue
-            # TF-IDF suave: tf * log(N / df)
-            idf = np.log((len(id_to_idx) + 1) / (df[tag] + 1)) + 1.0
-            rows.append(idx)
-            cols.append(j)
-            vals.append(float(tf) * float(idf))
+            j = self.tag_to_col.get(tag)
+            if j is not None:
+                # Mismo IDF aproximado no disponible aquí; usar TF plano normalizado.
+                vec[0, j] = float(tf)
+        norm = np.linalg.norm(vec)
+        if norm > 0:
+            vec /= norm
+        V = (vec @ self.W).astype(np.float32) - self.mu_v
+        Vr = V @ self.R
+        return (Vr[0] >= 0).astype(np.uint8)
 
-    n_movies = len(id_to_idx)
-    X = csr_matrix((vals, (rows, cols)), shape=(n_movies, len(vocab)), dtype=np.float32)
-
-    # Normalizar L2 por película para que la similitud coseno sea estable.
-    norms = np.sqrt(X.multiply(X).sum(axis=1)).A1
-    norms[norms == 0] = 1.0
-    X = X.multiply(1.0 / norms[:, None]).tocsr()
-
-    info = {
-        "tags_rows": n_rows,
-        "vocab_size": len(vocab),
-        "movies_with_tags": int((np.diff(X.indptr) > 0).sum()),
-        "min_df": min_df,
-    }
-    return X, vocab, info
-
-
-# ------------------------- métodos L2H -------------------------
-
-def aprender_pca(X: csr_matrix, n_bits: int):
-    """Relajación (etapa 1): proyección PCA aprendida desde datos.
-
-    Devuelve (mu, W, V) donde mu es la media, W (vocab x n_bits) son los
-    componentes principales y V (n_movies x n_bits) son los códigos continuos.
-    """
-    n_movies, n_feats = X.shape
-    if n_bits >= min(n_movies, n_feats):
-        raise ValueError(
-            f"n_bits={n_bits} debe ser menor que min(n_movies, n_feats)="
-            f"{min(n_movies, n_feats)}"
+    def save(self, path: str) -> None:
+        """Guarda parámetros del modelo en .npz."""
+        np.savez_compressed(
+            path,
+            mu=self.mu,
+            W=self.W,
+            R=self.R,
+            mu_v=self.mu_v,
+            vocab=np.array(self.vocab, dtype=object),
+            method=np.array(self.method),
+            n_bits=np.array(self.n_bits),
+            min_df=np.array(self.min_df),
         )
 
-    # Media en espacio denso de dimensión n_feats (vocab es moderado).
-    mu = np.asarray(X.mean(axis=0)).ravel().astype(np.float64)
+    @classmethod
+    def load(cls, path: str) -> "L2HModel":
+        """Carga un modelo guardado con save()."""
+        m = np.load(path, allow_pickle=True)
+        return cls(
+            mu=m["mu"],
+            W=m["W"],
+            R=m["R"],
+            mu_v=m["mu_v"],
+            method=str(m["method"]),
+            n_bits=int(m["n_bits"]),
+            vocab=[str(v) for v in m["vocab"]],
+            min_df=int(m["min_df"]) if "min_df" in m else 2,
+        )
 
-    # SVD truncado sobre X centrada implícitamente: svds sobre X ya es efectivo
-    # para TF-IDF normalizada; centramos explícitamente para PCA real.
-    # Para eficiencia, trabajamos con X densa centrada por bloques si cabe, o
-    # con la formulación de covarianza en espacio de bits (pequeño).
-    # Aquí usamos svds sobre la matriz centrada mediante LinearOperator-like
-    # truco: calculamos V = (X - mu) W directamente vía eigen de covarianza
-    # en el espacio reducido cuando n_feats es grande.
-    # Estrategia práctica: SVD sobre X (sin centrar) como relajación (PCAH/LSI),
-    # que es estándar en L2H de texto y estable para matrices sparse.
-    u, s, vt = svds(X.astype(np.float64), k=n_bits)  # componentes principales top-k
-    order = np.argsort(-s)
-    s = s[order]
-    vt = vt[order]
-    u = u[:, order]
 
-    W = vt.T.astype(np.float32)                 # (vocab, n_bits)
-    V = (u * s).astype(np.float32)              # (n_movies, n_bits) códigos continuos
-    # Recalcular V como X @ W para consistencia numérica (incluye centrado leve).
-    V = (X @ W).astype(np.float32)
-    # Centrar V para ITQ/PCAH (media cero por bit).
-    mu_v = V.mean(axis=0, keepdims=True)
-    V = V - mu_v
-    return mu.astype(np.float32), W, V, mu_v.astype(np.float32)
+# ------------------------- wrappers compatibles -------------------------
+
+def aprender_pca(X: csr_matrix, n_bits: int):
+    """Wrapper compatible: delega en L2HModel."""
+    return L2HModel._aprender_pca(X, n_bits)
 
 
 def cuantizar_signo(V: np.ndarray) -> np.ndarray:
@@ -171,37 +307,8 @@ def cuantizar_signo(V: np.ndarray) -> np.ndarray:
 
 
 def itq(V: np.ndarray, n_iter: int = 50, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
-    """ITQ: aprende rotación R que minimiza la pérdida de cuantización.
-
-    Optimiza: min_{B,R} ||B - V R||_F^2  s.t. B in {-1,+1}^{n x k}, R^T R = I.
-    Alterna: (1) fijar R -> B = sign(VR); (2) fijar B -> R por SVD de B^T V.
-    Devuelve (B, R) con B en {0,1}.
-    """
-    rng = np.random.default_rng(seed)
-    n, k = V.shape
-    # Rotación inicial ortogonal aleatoria.
-    Q, _ = np.linalg.qr(rng.standard_normal((k, k)))
-    R = Q.astype(np.float64)
-
-    V64 = V.astype(np.float64)
-    B = np.zeros((n, k), dtype=np.float64)
-
-    for _ in range(n_iter):
-        # Paso 1: fijar R, actualizar B.
-        Vr = V64 @ R
-        B_new = np.ones_like(Vr)
-        B_new[Vr < 0] = -1.0
-
-        # Paso 2: fijar B, actualizar R (problema de Orthogonal Procrustes).
-        U, _, Vt = np.linalg.svd(B_new.T @ V64)
-        R = (U @ Vt).T
-
-        B = B_new
-
-    # Código binario final {0,1}.
-    Vr = V64 @ R
-    bits = (Vr >= 0).astype(np.uint8)
-    return bits, R.astype(np.float32)
+    """Wrapper compatible: delega en L2HModel."""
+    return L2HModel._itq(V, n_iter=n_iter, seed=seed)
 
 
 def empaquetar_bits(bits: np.ndarray) -> np.ndarray:
@@ -219,108 +326,127 @@ def empaquetar_bits(bits: np.ndarray) -> np.ndarray:
 
 # ------------------------- exportación de artefactos -------------------------
 
+class ArtifactWriter:
+    """Escribe artefactos binarios compatibles con el motor/serve.py."""
+
+    @staticmethod
+    def escribir_metadata(path: str, movie_ids: np.ndarray, titles: list[str], data_dir: str, id_to_idx: dict):
+        """Escribe metadata.bin compatible con el formato bincode esperado por serve.py."""
+        # Historiales por usuario desde ratings.csv
+        user_ratings: dict[int, list[tuple[int, float]]] = {}
+        with open(os.path.join(data_dir, "ratings.csv"), newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                uid = int(row["userId"])
+                mid = int(row["movieId"])
+                idx = id_to_idx.get(mid)
+                if idx is None:
+                    continue
+                rating = float(row["rating"])
+                user_ratings.setdefault(uid, []).append((idx, rating))
+
+        with open(path, "wb") as out:
+            def w_u64(v):
+                out.write(struct.pack("<Q", int(v)))
+            def w_u32(v):
+                out.write(struct.pack("<I", int(v)))
+            def w_f32(v):
+                out.write(struct.pack("<f", float(v)))
+
+            # 1. idx_to_movie_id: Vec<u32>
+            w_u64(len(movie_ids))
+            out.write(movie_ids.astype("<u4").tobytes())
+
+            # 2. movie_titles: Vec<String>
+            w_u64(len(titles))
+            for t in titles:
+                b = t.encode("utf-8")
+                w_u64(len(b))
+                out.write(b)
+
+            # 3. user_ratings: HashMap<u32, Vec<(u32,f32)>>
+            w_u64(len(user_ratings))
+            for uid, hist in user_ratings.items():
+                w_u32(uid)
+                w_u64(len(hist))
+                for idx, rating in hist:
+                    w_u32(idx)
+                    w_f32(rating)
+
+    @classmethod
+    def guardar_artefactos(cls, out_dir: str, movie_ids, titles, bits, data_dir, id_to_idx, manifest):
+        os.makedirs(out_dir, exist_ok=True)
+        packed = empaquetar_bits(bits)
+        popcounts = bits.sum(axis=1).astype(np.uint16)
+
+        packed.tofile(os.path.join(out_dir, "movie_vectors.bin"))
+        popcounts.tofile(os.path.join(out_dir, "movie_popcounts.bin"))
+        cls.escribir_metadata(os.path.join(out_dir, "metadata.bin"), movie_ids, titles, data_dir, id_to_idx)
+
+        manifest = dict(manifest)
+        manifest.update({
+            "num_movies": int(bits.shape[0]),
+            "num_bits": int(bits.shape[1]),
+            "num_words": int(bits.shape[1] // 64),
+            "format": "movie_vectors.bin: uint64[num_movies*num_words] little-endian; "
+                      "movie_popcounts.bin: uint16[num_movies]; metadata.bin: bincode compatible",
+        })
+        with open(os.path.join(out_dir, "l2h_manifest.json"), "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, ensure_ascii=False)
+        return packed, popcounts
+
+
 def escribir_metadata(path: str, movie_ids: np.ndarray, titles: list[str], data_dir: str, id_to_idx: dict):
-    """Escribe metadata.bin compatible con el formato bincode esperado por serve.py."""
-    # Historiales por usuario desde ratings.csv
-    user_ratings: dict[int, list[tuple[int, float]]] = {}
-    with open(os.path.join(data_dir, "ratings.csv"), newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            uid = int(row["userId"])
-            mid = int(row["movieId"])
-            idx = id_to_idx.get(mid)
-            if idx is None:
-                continue
-            rating = float(row["rating"])
-            user_ratings.setdefault(uid, []).append((idx, rating))
-
-    with open(path, "wb") as out:
-        def w_u64(v):
-            out.write(struct.pack("<Q", int(v)))
-        def w_u32(v):
-            out.write(struct.pack("<I", int(v)))
-        def w_f32(v):
-            out.write(struct.pack("<f", float(v)))
-
-        # 1. idx_to_movie_id: Vec<u32>
-        w_u64(len(movie_ids))
-        out.write(movie_ids.astype("<u4").tobytes())
-
-        # 2. movie_titles: Vec<String>
-        w_u64(len(titles))
-        for t in titles:
-            b = t.encode("utf-8")
-            w_u64(len(b))
-            out.write(b)
-
-        # 3. user_ratings: HashMap<u32, Vec<(u32,f32)>>
-        w_u64(len(user_ratings))
-        for uid, hist in user_ratings.items():
-            w_u32(uid)
-            w_u64(len(hist))
-            for idx, rating in hist:
-                w_u32(idx)
-                w_f32(rating)
+    """Wrapper compatible."""
+    return ArtifactWriter.escribir_metadata(path, movie_ids, titles, data_dir, id_to_idx)
 
 
 def guardar_artefactos(out_dir: str, movie_ids, titles, bits, data_dir, id_to_idx, manifest):
-    os.makedirs(out_dir, exist_ok=True)
-    packed = empaquetar_bits(bits)
-    popcounts = bits.sum(axis=1).astype(np.uint16)
-
-    packed.tofile(os.path.join(out_dir, "movie_vectors.bin"))
-    popcounts.tofile(os.path.join(out_dir, "movie_popcounts.bin"))
-    escribir_metadata(os.path.join(out_dir, "metadata.bin"), movie_ids, titles, data_dir, id_to_idx)
-
-    manifest = dict(manifest)
-    manifest.update({
-        "num_movies": int(bits.shape[0]),
-        "num_bits": int(bits.shape[1]),
-        "num_words": int(bits.shape[1] // 64),
-        "format": "movie_vectors.bin: uint64[num_movies*num_words] little-endian; "
-                  "movie_popcounts.bin: uint16[num_movies]; metadata.bin: bincode compatible",
-    })
-    with open(os.path.join(out_dir, "l2h_manifest.json"), "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2, ensure_ascii=False)
-    return packed, popcounts
+    """Wrapper compatible."""
+    return ArtifactWriter.guardar_artefactos(out_dir, movie_ids, titles, bits, data_dir, id_to_idx, manifest)
 
 
 # ------------------------- evaluación rápida -------------------------
 
+class HashEvaluator:
+    """Evalúa preservación de vecinos del espacio original en códigos hash."""
+
+    @staticmethod
+    def recall_at_k(X: csr_matrix, bits: np.ndarray, n_queries: int = 200, k: int = 20, seed: int = 0):
+        """Mide recall@k entre vecinos TF-IDF (ground truth) y vecinos Hamming."""
+        rng = np.random.default_rng(seed)
+        n = X.shape[0]
+        # usar películas con tags
+        valid = np.where(np.diff(X.indptr) > 0)[0]
+        if len(valid) < n_queries + k + 1:
+            n_queries = max(1, len(valid) // 4)
+        queries = rng.choice(valid, size=min(n_queries, len(valid)), replace=False)
+
+        packed = empaquetar_bits(bits)
+        n_words = packed.shape[1]
+        recalls = []
+        for q in queries:
+            # Ground truth: top-k por coseno en espacio TF-IDF.
+            scores = (X @ X[q].T).toarray().ravel()
+            scores[q] = -1
+            gt = set(np.argpartition(-scores, k)[:k])
+
+            # Hamming en códigos aprendidos.
+            dist = np.zeros(n, dtype=np.uint32)
+            qv = packed[q]
+            for w in range(n_words):
+                # popcount por xor
+                x = np.bitwise_xor(packed[:, w], qv[w])
+                # popcount via unpacking nibble-wise
+                dist += np.unpackbits(x.view(np.uint8)).reshape(n, 64).sum(axis=1).astype(np.uint32)
+            dist[q] = 2**31
+            pred = set(np.argpartition(dist, k)[:k])
+            recalls.append(len(gt & pred) / k)
+        return float(np.mean(recalls)), float(np.std(recalls))
+
+
 def evaluar_preservacion(X: csr_matrix, bits: np.ndarray, n_queries: int = 200, k: int = 20, seed: int = 0):
-    """Mide qué tan bien los códigos binarios preservan vecinos del espacio original.
-
-    Compara vecinos por coseno en TF-IDF (ground truth aproximado) vs vecinos por
-    distancia de Hamming en códigos aprendidos. Reporta recall@k.
-    """
-    rng = np.random.default_rng(seed)
-    n = X.shape[0]
-    # usar películas con tags
-    valid = np.where(np.diff(X.indptr) > 0)[0]
-    if len(valid) < n_queries + k + 1:
-        n_queries = max(1, len(valid) // 4)
-    queries = rng.choice(valid, size=min(n_queries, len(valid)), replace=False)
-
-    packed = empaquetar_bits(bits)
-    n_words = packed.shape[1]
-    recalls = []
-    for q in queries:
-        # Ground truth: top-k por coseno en espacio TF-IDF.
-        scores = (X @ X[q].T).toarray().ravel()
-        scores[q] = -1
-        gt = set(np.argpartition(-scores, k)[:k])
-
-        # Hamming en códigos aprendidos.
-        dist = np.zeros(n, dtype=np.uint32)
-        qv = packed[q]
-        for w in range(n_words):
-            # popcount por xor
-            x = np.bitwise_xor(packed[:, w], qv[w])
-            # popcount via unpacking nibble-wise
-            dist += np.unpackbits(x.view(np.uint8)).reshape(n, 64).sum(axis=1).astype(np.uint32)
-        dist[q] = 2**31
-        pred = set(np.argpartition(dist, k)[:k])
-        recalls.append(len(gt & pred) / k)
-    return float(np.mean(recalls)), float(np.std(recalls))
+    """Wrapper compatible."""
+    return HashEvaluator.recall_at_k(X, bits, n_queries=n_queries, k=k, seed=seed)
 
 
 # ------------------------- CLI -------------------------
@@ -342,32 +468,38 @@ def main():
 
     t0 = time.time()
     print(f"[1/5] Leyendo catálogo desde {args.data} ...")
-    movie_ids, titles, id_to_idx = leer_catalogo(args.data)
+    catalogo = TagCorpus.leer_catalogo(args.data)
+    movie_ids, titles, id_to_idx = catalogo.movie_ids, catalogo.titles, catalogo.id_to_idx
     print(f"      {len(movie_ids)} películas")
 
     print(f"[2/5] Construyendo matriz película-tag TF-IDF (min_df={args.min_df}) ...")
-    X, vocab, info = construir_matriz_tags(args.data, id_to_idx, min_df=args.min_df)
+    X, vocab, info = TagCorpus.construir_matriz_tags(args.data, id_to_idx, min_df=args.min_df)
     print(f"      vocab={info['vocab_size']} tags, movies_con_tags={info['movies_with_tags']}, "
           f"filas_tags={info['tags_rows']}")
 
     print(f"[3/5] Relajación L2H: PCA/SVD a {args.bits} dimensiones ...")
-    mu, W, V, mu_v = aprender_pca(X, args.bits)
+    model, V, bits = L2HModel.fit(
+        X,
+        vocab=vocab,
+        n_bits=args.bits,
+        method=args.method,
+        itq_iters=args.itq_iters,
+        seed=args.seed,
+        min_df=args.min_df,
+    )
     print(f"      V shape={V.shape} (códigos continuos)")
 
+    method_name = (
+        "ITQ (Iterative Quantization, rotación aprendida)"
+        if args.method == "itq"
+        else "PCAH (cuantización por signo)"
+    )
     print(f"[4/5] Cuantización L2H: {args.method.upper()} ...")
-    if args.method == "itq":
-        bits, R = itq(V, n_iter=args.itq_iters, seed=args.seed)
-        method_name = "ITQ (Iterative Quantization, rotación aprendida)"
-    else:
-        bits = cuantizar_signo(V)
-        R = np.eye(args.bits, dtype=np.float32)
-        method_name = "PCAH (cuantización por signo)"
-
     densidad = bits.mean()
     print(f"      densidad media de bits={densidad:.4f} (ideal ~0.5)")
 
     print(f"[5/5] Evaluando preservación de vecinos (recall@20) ...")
-    recall, recall_std = evaluar_preservacion(X, bits, n_queries=args.eval_queries, k=20, seed=args.seed)
+    recall, recall_std = HashEvaluator.recall_at_k(X, bits, n_queries=args.eval_queries, k=20, seed=args.seed)
     print(f"      recall@20={recall:.4f} ± {recall_std:.4f}")
 
     manifest = {
@@ -389,20 +521,11 @@ def main():
     }
 
     print(f"Guardando artefactos en {args.out} ...")
-    guardar_artefactos(args.out, movie_ids, titles, bits, args.data, id_to_idx, manifest)
+    ArtifactWriter.guardar_artefactos(args.out, movie_ids, titles, bits, args.data, id_to_idx, manifest)
 
     # Guardar modelo de la función hash aprendida (para hashear ítems nuevos).
     model_path = os.path.join(args.out, "l2h_model.npz")
-    np.savez_compressed(
-        model_path,
-        mu=mu,
-        W=W,
-        R=R,
-        mu_v=mu_v,
-        vocab=np.array(vocab, dtype=object),
-        method=np.array(args.method),
-        n_bits=np.array(args.bits),
-    )
+    model.save(model_path)
     with open(os.path.join(args.out, "l2h_metrics.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
 
