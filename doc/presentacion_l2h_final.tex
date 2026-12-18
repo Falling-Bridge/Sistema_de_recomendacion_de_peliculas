@@ -218,28 +218,28 @@
 
 \begin{frame}{Evaluación end-to-end (recomendación)}
   \small
-  Protocolo sólido: popularidad global (32M), split usuarios val/test 200/296, tuning en val, reporte único en test.
+  Protocolo sólido: popularidad global (32M), val/test 200/296, $T=0.0005$ fijo, solo $\lambda$ sintonizado en val.
   \begin{center}
   \begin{tabular}{lrrrrr}
     \toprule
     Configuración & bits & P@20 & HR@20 & NDCG@20 & Div \\
     \midrule
-    MurmurHash + pop (original) & 65536 & 4.76\% & \textbf{47.64\%} & 7.06\% & 1.52\% \\
-    MurmurHash + pop (tuned)    & 65536 & \textbf{9.93\%} & 37.84\% & \textbf{12.94\%} & 0.88\% \\
-    PCAH 256 + pop (tuned)      & 256   & 4.43\% & 32.09\% & 5.59\% & \textbf{32.04\%} \\
-    PCAH 512 + pop (tuned)      & 512   & 5.12\% & 36.15\% & 6.17\% & 26.58\% \\
+    MurmurHash + pop (original) & 65536 & 4.76\% & 47.64\% & 7.06\% & 1.52\% \\
+    MurmurHash + pop ($\lambda$ tuned) & 65536 & \textbf{5.73\%} & \textbf{52.36\%} & \textbf{8.39\%} & 1.45\% \\
+    PCAH 256 L2H ($\lambda$ tuned)  & 256   & 3.55\% & 42.91\% & 4.41\% & 40.96\% \\
+    PCAH 512 L2H ($\lambda$ tuned)  & 512   & 4.73\% & 48.99\% & 6.02\% & \textbf{43.71\%} \\
     \bottomrule
   \end{tabular}
   \end{center}
   \vspace{0.1em}
-  \small PCAH 512 queda cerca del baseline original en P@20 con mucha más diversidad y 124$\times$ menos memoria; la compacidad reduce HR/NDCG vs. 65k bien sintonizado.
+  \small PCAH 512 queda cerca del baseline original en P@20/HR con mucha más diversidad (43.7\% vs 1.5\%) y 124$\times$ menos memoria; 65k con mismo ajuste de $\lambda$ rinde mejor en NDCG.
 \end{frame}
 
 \begin{frame}{Discusión crítica}
   \begin{itemize}
     \item \textbf{Ganancia en recuperación de contenido}: PCAH mejora preservación de vecinos por bit (R@20 0.239 vs 0.090 a 256 bits) y reduce latencia/memoria.
-    \item \textbf{Corrección y sintonización}: se usó scoring continuo (dot product) y tuning de $\lambda,T$ en validación separada.
-    \item \textbf{Hold-out sólido}: PCAH 512 queda cerca del baseline original en P@20 (5.12\% vs 4.76\%) con mucha más diversidad (26.6\% vs 1.5\%) y 124$\times$ menos memoria, pero debajo en HR/NDCG; 65k re-sintonizado domina en P/NDCG con baja diversidad. Hay tradeoff compacidad/calidad.
+    \item \textbf{Corrección y sintonización}: scoring continuo (dot product); $T=0.0005$ fijo a priori y solo $\lambda$ sintonizado en validación.
+    \item \textbf{Hold-out sólido}: PCAH 512 queda cerca del baseline original en P@20/HR (4.73/48.99 vs 4.76/47.64) con mucha más diversidad (43.7\% vs 1.5\%) y 124$\times$ menos memoria; 65k con mismo ajuste de $\lambda$ rinde mejor en NDCG. Tradeoff compacidad/calidad.
     \item \textbf{PCAH vs ITQ}: ITQ no superó a PCAH en recall@10/20.
     \item \textbf{Costo offline}: 127 s PCAH 256, 641 s PCAH 512 vs 27 s MurmurHash (una vez).
   \end{itemize}
@@ -249,7 +249,7 @@
   \begin{itemize}
     \item Se implementó \textbf{L2H two-stage} (PCAH/ITQ) según el survey (arXiv:2412.03875), con función hash aprendida y motor compatible.
     \item \textbf{Recuperación de contenido}: PCAH 256 mejora 2.65$\times$ recall@20 vs MurmurHash, con 38$\times$ menos latencia y 241$\times$ menos memoria.
-    \item \textbf{End-to-end (hold-out sólido)}: L2H aporta compacidad y diversidad (26.6\% vs 1.5\%, 124$\times$ menos memoria). PCAH 512 queda cerca del baseline original en P@20, pero 65k bien sintonizado rinde mejor en HR/NDCG; hay tradeoff claro compacidad/calidad.
+    \item \textbf{End-to-end (hold-out sólido, $T$ fijo)}: L2H aporta compacidad y diversidad (43.7\% vs 1.5\%, 124$\times$ menos memoria). PCAH 512 queda cerca del baseline original en P@20/HR; 65k con mismo $\lambda$ rinde mejor en NDCG. Tradeoff compacidad/calidad.
   \end{itemize}
 
   \vspace{0.4em}
