@@ -22,9 +22,9 @@ _ROOT = _Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from pathlib import Path
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -34,7 +34,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import avance_utils
-from avance_utils import normalizar_tag  # noqa: F401  (misma limpieza que el ETL)
 
 avance_utils.RUTA_RESULTADOS = Path("resultados_final")
 guardar_tabla = avance_utils.guardar_tabla

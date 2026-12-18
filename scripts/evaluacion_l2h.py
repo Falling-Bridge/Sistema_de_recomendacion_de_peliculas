@@ -18,7 +18,7 @@ _ROOT = _Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-import argparse, json, os, struct, time, ctypes
+import argparse, json, os, struct, ctypes
 import numpy as np
 import pandas as pd
 

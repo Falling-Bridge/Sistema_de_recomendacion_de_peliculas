@@ -32,7 +32,6 @@ _ROOT = _Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-import os
 from pathlib import Path
 
 import numpy as np
