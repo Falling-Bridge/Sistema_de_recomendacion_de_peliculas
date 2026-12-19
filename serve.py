@@ -8,6 +8,7 @@ import ctypes
 import json
 import os
 import struct
+import sys
 import time
 from dataclasses import dataclass
 
@@ -348,7 +349,10 @@ def imprimir_recomendaciones(out_indices, out_dists, out_probs, movie_titles):
         )
 
 
-# Compatibilidad: algunos scripts esperan `lib` configurado a nivel módulo.
+if os.name == "nt" and hasattr(os, "add_dll_directory"):
+    _here = os.path.dirname(os.path.abspath(__file__))
+    os.add_dll_directory(_here)
+
 lib = configurar_argtypes(ctypes.CDLL(os.path.abspath(lib_name)))
 
 

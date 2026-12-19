@@ -1,12 +1,19 @@
-PYTHON ?= python3
+ifeq ($(OS),Windows_NT)
+    PYTHON ?= python
+else
+    PYTHON ?= python3
+endif
 PYTHON3 ?= $(PYTHON)
 CXX ?= g++
 
 ifeq ($(OS),Windows_NT)
     TARGET_LIB := libhamming.dll
     ETL_BIN := etl.exe
-    CXXFLAGS := -O3 -march=native -fopenmp -shared -static
-    ETLFLAGS := -O3 -march=native -std=c++17
+    # Runtime de GCC y OpenMP enlazados estáticamente dentro de la DLL.
+    # -static-libgcc / -static-libstdc++ incrustan libgcc_s y libstdc++.
+    # -Wl,-Bstatic -lgomp -Wl,-Bdynamic incrusta libgomp sin staticar el resto.
+    CXXFLAGS := -O3 -march=native -fopenmp -shared -static-libgcc -static-libstdc++ -Wl,-Bstatic -lgomp -Wl,-Bdynamic
+    ETLFLAGS := -O3 -march=native -std=c++17 -static-libgcc -static-libstdc++ -Wl,-Bstatic -lgomp -Wl,-Bdynamic
 else
     TARGET_LIB := libhamming.so
     ETL_BIN := ./etl
@@ -14,14 +21,17 @@ else
     ETLFLAGS := -O3 -march=native -std=c++17
 endif
 
-.PHONY: build run clean analisis benchmark sensibilidad velocidad evaluacion escalabilidad speedup sintonizar mejoras popularidad informe presentacion informe_final presentacion_final avance final build_test
+DATA_DIR   ?= ml-32m
+ARTIFACTS  ?= artifacts
+
+.PHONY: build run clean analisis benchmark sensibilidad velocidad evaluacion escalabilidad speedup sintonizar mejoras popularidad informe presentacion informe_final presentacion_final avance final build_test run_test l2h l2h_test run_l2h
 
 build:
 	@echo "Compilando motor C++ y ETL..."
 	$(CXX) $(CXXFLAGS) engine_cpp/hamming_engine.cpp -o $(TARGET_LIB)
 	$(CXX) $(ETLFLAGS) engine_cpp/etl.cpp -o $(ETL_BIN)
 	@echo "Ejecutando ETL..."
-	$(ETL_BIN)
+	$(ETL_BIN) $(DATA_DIR) $(ARTIFACTS)
 
 run:
 	@echo "Ejecutando recomendador..."
@@ -34,14 +44,11 @@ build_test:
 
 run_test: build_test
 	@echo "Ejecutando recomendador sobre datos_prueba..."
-	ARTIFACTS_DIR=artifacts_prueba $(PYTHON) serve.py
+	set ARTIFACTS_DIR=artifacts_prueba && $(PYTHON) serve.py
 
 clean:
 	@echo "Limpiando compilados y artefactos..."
-	$(PYTHON) -c "import os, shutil; \
-for p in ['$(TARGET_LIB)', 'etl', 'etl.exe']: \
-    os.path.exists(p) and os.remove(p); \
-shutil.rmtree('artifacts', ignore_errors=True)"
+	$(PYTHON) -c "import os, shutil; [os.remove(p) for p in ['$(TARGET_LIB)','etl','etl.exe'] if os.path.exists(p)]; shutil.rmtree('$(ARTIFACTS)', ignore_errors=True); shutil.rmtree('artifacts_prueba', ignore_errors=True)"
 
 # --- Avance ---
 analisis:
@@ -111,13 +118,7 @@ avance: analisis benchmark sensibilidad informe presentacion
 
 final: evaluacion escalabilidad speedup informe_final presentacion_final
 
-
-#cambiar la ruta de python para que funcione general
-
-
 # --- L2H (Learning to Hash) - rama l2h-aprender-hash ---
-# Aprende la función hash desde los tags (PCAH/ITQ) según Luo et al.,
-# "Learning to Hash for Recommendation: A Survey" (arXiv:2412.03875).
 L2H_BITS ?= 256
 L2H_METHOD ?= itq
 L2H_DATA ?= $(DATA_DIR)
@@ -129,5 +130,5 @@ l2h:
 l2h_test:
 	$(PYTHON) l2h_hash.py --data datos_prueba --out artifacts_l2h_prueba --bits 64 --method itq --min-df 1
 
-run_l2h: $(ENGINE_LIB)
-	ARTIFACTS_DIR=$(L2H_OUT) NUM_BITS=$(L2H_BITS) HAMMING_LIB=./$(ENGINE_LIB) $(PYTHON) serve.py
+run_l2h: $(TARGET_LIB)
+	set ARTIFACTS_DIR=$(L2H_OUT)&& set NUM_BITS=$(L2H_BITS)&& set HAMMING_LIB=./$(TARGET_LIB)&& $(PYTHON) serve.py
