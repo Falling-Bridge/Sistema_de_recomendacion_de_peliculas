@@ -89,23 +89,23 @@ popularidad:
 
 informe:
 	@echo "Generando doc/informe_avance.pdf..."
-	cd doc && pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
-	cd doc && pdflatex -interaction=nonstopmode informe_avance.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/informe_avance.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/informe_avance.tex > /dev/null
 
 presentacion:
 	@echo "Generando doc/presentacion_avance.pdf..."
-	cd doc && pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
-	cd doc && pdflatex -interaction=nonstopmode presentacion_avance.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/presentacion_avance.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/presentacion_avance.tex > /dev/null
 
 informe_final:
 	@echo "Generando doc/informe_final.pdf..."
-	cd doc && pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
-	cd doc && pdflatex -interaction=nonstopmode informe_final.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/informe_final.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/informe_final.tex > /dev/null
 
 presentacion_final:
 	@echo "Generando doc/presentacion_final.pdf..."
-	cd doc && pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
-	cd doc && pdflatex -interaction=nonstopmode presentacion_final.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/presentacion_final.tex > /dev/null
+	pdflatex -interaction=nonstopmode -output-directory=doc doc/presentacion_final.tex > /dev/null
 
 avance: analisis benchmark sensibilidad informe presentacion
 
